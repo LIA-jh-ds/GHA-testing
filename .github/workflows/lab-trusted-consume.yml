@@ -1,0 +1,37 @@
+name: Lab trusted consume
+# T8 trusted half: workflow_run always uses this file from main, never the PR's copy.
+# It holds the release secret, reads the PR artifact as data and never executes or prints it
+# (printed untrusted text could inject workflow commands), only its hash.
+
+on:
+  workflow_run:
+    workflows: ["Lab untrusted build"]
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  consume:
+    if: github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - name: Definition marker
+        run: echo "consume definition v1 (main)"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: lab-build
+          path: in
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      - name: Use the secret with the artifact as data
+        env:
+          RELEASE_SECRET: ${{ secrets.LAB_RELEASE_SECRET }}
+        run: |
+          echo "artifact files: $(find in -type f | wc -l | tr -d ' ')"
+          echo "artifact sha256: $(find in -type f -exec cat {} + | sha256sum | cut -c1-16)"
+          [ -n "$RELEASE_SECRET" ] && echo "LAB_RELEASE_SECRET: present" || echo "LAB_RELEASE_SECRET: absent"

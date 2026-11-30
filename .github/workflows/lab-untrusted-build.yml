@@ -1,0 +1,30 @@
+name: Lab untrusted build
+# T8 untrusted half: PR code runs here with a read-only token and references no secrets.
+# Its output is handed to "Lab trusted consume" as data only.
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build from PR code
+        run: |
+          mkdir -p out
+          git ls-files | sha256sum | cut -d' ' -f1 > out/tree.sha
+          git rev-parse HEAD > out/commit.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lab-build
+          path: out/
+          retention-days: 1
