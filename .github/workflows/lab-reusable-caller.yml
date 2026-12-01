@@ -1,0 +1,23 @@
+name: Lab reusable caller
+# T14 caller half: the same callee with `secrets: inherit` and with no secrets passed.
+# A job that calls a reusable workflow cannot set `environment:` itself; only the callee's jobs can.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inherit:
+    uses: ./.github/workflows/lab-reusable-callee.yml
+    with:
+      mode: inherit
+    secrets: inherit
+
+  none:
+    uses: ./.github/workflows/lab-reusable-callee.yml
+    with:
+      mode: none
