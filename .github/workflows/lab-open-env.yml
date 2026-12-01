@@ -1,0 +1,22 @@
+name: Lab open env
+# T12: an environment with no deployment branch policy. Can a pull_request job enter it and read its secret?
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  open-env-from-pr:
+    runs-on: ubuntu-latest
+    environment: open
+    steps:
+      - name: Verdict
+        env:
+          OPEN_SECRET: ${{ secrets.LAB_OPEN_SECRET }}
+          REF: ${{ github.ref }}
+        run: |
+          echo "event=pull_request ref=$REF entered open (no branch policy)"
+          [ -n "$OPEN_SECRET" ] && echo "LAB_OPEN_SECRET: present" || echo "LAB_OPEN_SECRET: absent"
