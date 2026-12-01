@@ -1,0 +1,44 @@
+name: Lab reusable callee
+# T14 called half: which secrets reach a reusable workflow's jobs, with and without its own environment?
+
+on:
+  workflow_call:
+    inputs:
+      mode:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  in-env:
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - name: Verdict inside release
+        env:
+          MODE: ${{ inputs.mode }}
+          REPO_SECRET: ${{ secrets.LAB_REPO_SECRET }}
+          RELEASE_SECRET: ${{ secrets.LAB_RELEASE_SECRET }}
+          SHARED: ${{ secrets.LAB_SHARED }}
+          SHARED_REPO_SHA: ${{ vars.LAB_SHARED_REPO_SHA }}
+          SHARED_ENV_SHA: ${{ vars.LAB_SHARED_ENV_SHA }}
+        run: |
+          echo "LAB_T14 $MODE in-env: LAB_REPO_SECRET $([ -n "$REPO_SECRET" ] && echo present || echo absent)"
+          echo "LAB_T14 $MODE in-env: LAB_RELEASE_SECRET $([ -n "$RELEASE_SECRET" ] && echo present || echo absent)"
+          h=$(printf %s "$SHARED" | sha256sum | cut -d' ' -f1)
+          if [ -z "$SHARED" ]; then c=absent; elif [ "$h" = "$SHARED_ENV_SHA" ]; then c="env copy"; elif [ "$h" = "$SHARED_REPO_SHA" ]; then c="repo copy"; else c="unknown copy"; fi
+          echo "LAB_T14 $MODE in-env: LAB_SHARED $c"
+
+  no-env:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verdict outside any environment
+        env:
+          MODE: ${{ inputs.mode }}
+          REPO_SECRET: ${{ secrets.LAB_REPO_SECRET }}
+          RELEASE_SECRET: ${{ secrets.LAB_RELEASE_SECRET }}
+        run: |
+          echo "LAB_T14 $MODE no-env: LAB_REPO_SECRET $([ -n "$REPO_SECRET" ] && echo present || echo absent)"
+          echo "LAB_T14 $MODE no-env: LAB_RELEASE_SECRET $([ -n "$RELEASE_SECRET" ] && echo present || echo absent)"
