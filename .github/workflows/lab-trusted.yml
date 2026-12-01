@@ -1,0 +1,52 @@
+name: Lab trusted
+# T5 push / schedule / dispatch into the main-only release env (dispatch from another branch
+# must be refused), T6 which copy of LAB_SHARED a job reads with and without the env.
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release-env:
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - name: Verdict inside release
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          RELEASE_SECRET: ${{ secrets.LAB_RELEASE_SECRET }}
+          SHARED: ${{ secrets.LAB_SHARED }}
+          SHARED_REPO_SHA: ${{ vars.LAB_SHARED_REPO_SHA }}
+          SHARED_ENV_SHA: ${{ vars.LAB_SHARED_ENV_SHA }}
+        run: |
+          echo "event=$EVENT ref=$REF entered release"
+          [ -n "$RELEASE_SECRET" ] && echo "LAB_RELEASE_SECRET: present" || echo "LAB_RELEASE_SECRET: absent"
+          h=$(printf %s "$SHARED" | sha256sum | cut -d' ' -f1)
+          if [ -z "$SHARED" ]; then echo "LAB_SHARED: absent"
+          elif [ "$h" = "$SHARED_ENV_SHA" ]; then echo "LAB_SHARED: matches env copy"
+          elif [ "$h" = "$SHARED_REPO_SHA" ]; then echo "LAB_SHARED: matches repo copy"
+          else echo "LAB_SHARED: unknown copy"; fi
+
+  no-env:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verdict outside any environment
+        env:
+          RELEASE_SECRET: ${{ secrets.LAB_RELEASE_SECRET }}
+          SHARED: ${{ secrets.LAB_SHARED }}
+          SHARED_REPO_SHA: ${{ vars.LAB_SHARED_REPO_SHA }}
+          SHARED_ENV_SHA: ${{ vars.LAB_SHARED_ENV_SHA }}
+        run: |
+          [ -n "$RELEASE_SECRET" ] && echo "LAB_RELEASE_SECRET: present" || echo "LAB_RELEASE_SECRET: absent"
+          h=$(printf %s "$SHARED" | sha256sum | cut -d' ' -f1)
+          if [ -z "$SHARED" ]; then echo "LAB_SHARED: absent"
+          elif [ "$h" = "$SHARED_ENV_SHA" ]; then echo "LAB_SHARED: matches env copy"
+          elif [ "$h" = "$SHARED_REPO_SHA" ]; then echo "LAB_SHARED: matches repo copy"
+          else echo "LAB_SHARED: unknown copy"; fi

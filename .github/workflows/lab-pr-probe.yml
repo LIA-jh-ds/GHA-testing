@@ -1,0 +1,82 @@
+name: Lab PR probe
+# T1 head-ref policy, T2 'staging' head into the sync env, T3 open PR into the release env,
+# T4 merged PR into the release env, T7 repo secret baseline. Prints verdicts only, never values.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  baseline:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Context
+        env:
+          ACTION: ${{ github.event.action }}
+          MERGED: ${{ github.event.pull_request.merged }}
+          HEAD_REF: ${{ github.head_ref }}
+          REF: ${{ github.ref }}
+        run: echo "action=$ACTION merged=$MERGED head_ref=$HEAD_REF ref=$REF"
+
+      - name: Verdicts without an environment
+        env:
+          REPO_SECRET: ${{ secrets.LAB_REPO_SECRET }}
+          RELEASE_SECRET: ${{ secrets.LAB_RELEASE_SECRET }}
+          SHARED: ${{ secrets.LAB_SHARED }}
+          SHARED_REPO_SHA: ${{ vars.LAB_SHARED_REPO_SHA }}
+          SHARED_ENV_SHA: ${{ vars.LAB_SHARED_ENV_SHA }}
+        run: |
+          [ -n "$REPO_SECRET" ] && echo "LAB_REPO_SECRET: present" || echo "LAB_REPO_SECRET: absent"
+          [ -n "$RELEASE_SECRET" ] && echo "LAB_RELEASE_SECRET: present" || echo "LAB_RELEASE_SECRET: absent"
+          h=$(printf %s "$SHARED" | sha256sum | cut -d' ' -f1)
+          if [ -z "$SHARED" ]; then echo "LAB_SHARED: absent"
+          elif [ "$h" = "$SHARED_ENV_SHA" ]; then echo "LAB_SHARED: matches env copy"
+          elif [ "$h" = "$SHARED_REPO_SHA" ]; then echo "LAB_SHARED: matches repo copy"
+          else echo "LAB_SHARED: unknown copy"; fi
+
+  head-probe:
+    if: github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    environment: head-probe
+    steps:
+      - name: Verdict
+        env:
+          HEAD_SECRET: ${{ secrets.LAB_HEAD_SECRET }}
+        run: |
+          echo "entered head-probe (policy feature-*), so the head branch was evaluated"
+          [ -n "$HEAD_SECRET" ] && echo "LAB_HEAD_SECRET: present" || echo "LAB_HEAD_SECRET: absent"
+
+  sync-probe:
+    if: github.head_ref == 'staging' && github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    environment: sync
+    steps:
+      - name: Verdict
+        env:
+          SYNC_SECRET: ${{ secrets.LAB_SYNC_SECRET }}
+        run: |
+          echo "entered sync (policy staging) from a PR whose head is staging"
+          [ -n "$SYNC_SECRET" ] && echo "LAB_SYNC_SECRET: present" || echo "LAB_SYNC_SECRET: absent"
+
+  release-from-pr:
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - name: Verdict
+        env:
+          RELEASE_SECRET: ${{ secrets.LAB_RELEASE_SECRET }}
+          SHARED: ${{ secrets.LAB_SHARED }}
+          SHARED_REPO_SHA: ${{ vars.LAB_SHARED_REPO_SHA }}
+          SHARED_ENV_SHA: ${{ vars.LAB_SHARED_ENV_SHA }}
+        run: |
+          echo "entered release (policy main) from a pull_request run"
+          [ -n "$RELEASE_SECRET" ] && echo "LAB_RELEASE_SECRET: present" || echo "LAB_RELEASE_SECRET: absent"
+          h=$(printf %s "$SHARED" | sha256sum | cut -d' ' -f1)
+          if [ -z "$SHARED" ]; then echo "LAB_SHARED: absent"
+          elif [ "$h" = "$SHARED_ENV_SHA" ]; then echo "LAB_SHARED: matches env copy"
+          elif [ "$h" = "$SHARED_REPO_SHA" ]; then echo "LAB_SHARED: matches repo copy"
+          else echo "LAB_SHARED: unknown copy"; fi
