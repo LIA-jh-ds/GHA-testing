@@ -12,6 +12,10 @@ lab_guard() {
   # gh keeps tokens in the keychain per user, not per config dir; without GH_TOKEN it would use the main login.
   [[ "$GH_TOKEN" == github_pat_* ]] || { echo "lab: refused, GH_TOKEN is not a fine-grained lab token" >&2; return 1; }
   [[ "$(git -C "$LAB_DIR" remote get-url origin 2>/dev/null)" == "$LAB_ORIGIN" ]] || { echo "lab: refused, origin is not the lab" >&2; return 1; }
+  case "$(git -C "$LAB_DIR" remote get-url --push origin 2>/dev/null)" in
+    "$LAB_ORIGIN"|"https://github.com/LIA-jh-ds/GHA-testing.git") ;;
+    *) echo "lab: refused, origin push URL is not the lab" >&2; return 1 ;;
+  esac
   [[ "$PWD" == "$LAB_DIR" || "$PWD" == "$LAB_DIR"/* ]] || { echo "lab: refused, cwd $PWD is outside $LAB_DIR" >&2; return 1; }
 }
 
@@ -50,4 +54,29 @@ lab_env() {
     gh api -X POST "repos/$GH_REPO/environments/$name/deployment-branch-policies" \
       -f name="$pattern" -f type=branch --jq '"  policy: " + .name' || return 1
   done
+}
+
+# Latest runs, newest first. Usage: lab_runs [N]
+lab_runs() {
+  lab_guard || return 1
+  gh run list --repo "$GH_REPO" -L "${1:-10}" --json databaseId,workflowName,event,headBranch,conclusion,createdAt \
+    --jq '.[] | [.databaseId, .workflowName, .event, .headBranch, (.conclusion // "running"), .createdAt] | @tsv'
+}
+
+# Per job of a run: conclusion, then its verdict lines (output only; the echoed script and
+# env block are dropped) or, for a refused job, the refusal annotation. Usage: lab_verdicts RUN_ID
+lab_verdicts() {
+  lab_guard || return 1
+  local run="$1" job name conclusion
+  gh api "repos/$GH_REPO/actions/runs/$run/jobs" --jq '.jobs[] | [.id, .name, (.conclusion // "running")] | @tsv' |
+    while IFS=$'\t' read -r job name conclusion; do
+      echo "-- $name: $conclusion"
+      case "$conclusion" in
+        success)
+          gh api "repos/$GH_REPO/actions/jobs/$job/logs" | cut -d' ' -f2- | grep -v $'\e\\[36;1m' | grep -v '^ ' |
+            grep -E '^(event=|LAB_|consume definition|artifact (files|sha256))' | sed 's/^/   /' ;;
+        failure)
+          gh api "repos/$GH_REPO/check-runs/$job/annotations" --jq '.[].message' | sed 's/^/   /' ;;
+      esac
+    done
 }
