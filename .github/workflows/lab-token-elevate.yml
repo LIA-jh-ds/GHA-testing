@@ -1,0 +1,41 @@
+name: Lab token elevate
+# T13: the repo default token is read-only. Can a PR's own workflow raise it to contents: write?
+# Each job tries to create a lab tag, prints only the HTTP status, and deletes the tag again.
+# No top-level permissions block, so default-token gets the repo default.
+
+on:
+  pull_request:
+    branches: [main]
+
+jobs:
+  default-token:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verdict
+        env:
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          TAG: lab-t13-default-${{ github.run_id }}
+        run: |
+          api() { curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" "$@"; }
+          code=$(api -X POST "https://api.github.com/repos/$REPO/git/refs" -d "{\"ref\":\"refs/tags/$TAG\",\"sha\":\"$SHA\"}")
+          echo "LAB_T13 default token: tag create $code"
+          [ "$code" = 201 ] && echo "LAB_T13 default token: tag delete $(api -X DELETE "https://api.github.com/repos/$REPO/git/refs/tags/$TAG")" || true
+
+  elevated-token:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Verdict
+        env:
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          TAG: lab-t13-elevated-${{ github.run_id }}
+        run: |
+          api() { curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" "$@"; }
+          code=$(api -X POST "https://api.github.com/repos/$REPO/git/refs" -d "{\"ref\":\"refs/tags/$TAG\",\"sha\":\"$SHA\"}")
+          echo "LAB_T13 elevated token: tag create $code"
+          [ "$code" = 201 ] && echo "LAB_T13 elevated token: tag delete $(api -X DELETE "https://api.github.com/repos/$REPO/git/refs/tags/$TAG")" || true
