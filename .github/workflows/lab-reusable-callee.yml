@@ -7,6 +7,14 @@ on:
       mode:
         type: string
         required: true
+    # T14b: declared so a caller can pass them by name (G2A style). `inherit` ignores this list.
+    secrets:
+      LAB_REPO_SECRET:
+        required: false
+      LAB_RELEASE_SECRET:
+        required: false
+      LAB_SHARED:
+        required: false
 
 permissions:
   contents: read

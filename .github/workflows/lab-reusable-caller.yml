@@ -21,3 +21,14 @@ jobs:
     uses: ./.github/workflows/lab-reusable-callee.yml
     with:
       mode: none
+
+  # T14b: G2A style. The caller has no environment, so LAB_RELEASE_SECRET is blank here and
+  # LAB_SHARED is the repo copy. Does the callee's `environment: release` replace them?
+  explicit:
+    uses: ./.github/workflows/lab-reusable-callee.yml
+    with:
+      mode: explicit
+    secrets:
+      LAB_REPO_SECRET: ${{ secrets.LAB_REPO_SECRET }}
+      LAB_RELEASE_SECRET: ${{ secrets.LAB_RELEASE_SECRET }}
+      LAB_SHARED: ${{ secrets.LAB_SHARED }}
