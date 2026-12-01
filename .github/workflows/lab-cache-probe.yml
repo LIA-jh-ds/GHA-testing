@@ -1,0 +1,52 @@
+name: Lab cache probe
+# T15: can a PR run's cache be restored by a push run on main (cache poisoning of release builds)?
+# Each run restores key lab-t15-v1; on a miss it saves its own marker under that key.
+# The marker is matched against known values and only a label is printed, never the file content.
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  cache:
+    runs-on: ubuntu-latest
+    steps:
+      - id: restore
+        uses: actions/cache/restore@v4
+        with:
+          path: t15
+          key: lab-t15-v1
+
+      - name: Verdict
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          HIT: ${{ steps.restore.outputs.cache-hit }}
+        run: |
+          source=none
+          if [ -f t15/source ]; then
+            case "$(cat t15/source)" in
+              "push refs/heads/main") source="main push run" ;;
+              "pull_request refs/pull/"*) source="a PR run" ;;
+              *) source="unknown" ;;
+            esac
+          fi
+          echo "LAB_T15 event=$EVENT ref=$REF hit=${HIT:-false} written by: $source"
+
+      - name: Write marker
+        if: steps.restore.outputs.cache-hit != 'true'
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: mkdir -p t15 && printf '%s %s' "$EVENT" "$REF" > t15/source
+
+      - if: steps.restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: t15
+          key: lab-t15-v1
