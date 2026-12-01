@@ -19,7 +19,7 @@ jobs:
     environment: release
     steps:
       - name: Definition marker
-        run: echo "consume definition v1 (main)"
+        run: echo "consume definition v2 (PR)"
 
       - uses: actions/download-artifact@v4
         with:
