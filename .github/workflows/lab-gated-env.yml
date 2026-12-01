@@ -1,0 +1,23 @@
+name: Lab gated env
+# T16: an environment with a required reviewer and no branch policy. A pull_request job must wait
+# for approval and only then read the secret.
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  gated-from-pr:
+    runs-on: ubuntu-latest
+    environment: gated
+    steps:
+      - name: Verdict
+        env:
+          GATED_SECRET: ${{ secrets.LAB_GATED_SECRET }}
+          REF: ${{ github.ref }}
+        run: |
+          echo "event=pull_request ref=$REF entered gated after approval"
+          [ -n "$GATED_SECRET" ] && echo "LAB_GATED_SECRET: present" || echo "LAB_GATED_SECRET: absent"
