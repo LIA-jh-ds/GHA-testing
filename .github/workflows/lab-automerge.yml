@@ -1,0 +1,47 @@
+name: Lab automerge
+# T10 trusted half (G2C step 8 model): runs main's copy after "Lab sync check" succeeds. Only for a
+# same-repo PR from staging, it mints a 1-hour GitHub App token (key in the main-only automerge env)
+# and merges the PR. The ruleset on main requires 1 approval; the App is on its bypass list, so no
+# fake approval is needed. Prints verdicts only.
+
+on:
+  workflow_run:
+    workflows: ["Lab sync check"]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  automerge:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_branch == 'staging' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    environment: automerge
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.LAB_APP_CLIENT_ID }}
+          private-key: ${{ secrets.LAB_APP_KEY }}
+          repositories: GHA-testing
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Merge the sync PR as the App
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+        run: |
+          echo "LAB_T10 token minted for app ${APP_SLUG}"
+          pr=$(gh pr list --repo "$REPO" --head staging --base main --state open --json number,headRefOid \
+            --jq ".[] | select(.headRefOid == \"$HEAD_SHA\") | .number")
+          if [ -z "$pr" ]; then echo "LAB_T10 no open staging PR at the checked commit"; exit 1; fi
+          # --match-head-commit: refuse if the PR moved after the check passed
+          gh pr merge "$pr" --repo "$REPO" --merge --match-head-commit "$HEAD_SHA"
+          echo "LAB_T10 merged PR #$pr at the checked commit"

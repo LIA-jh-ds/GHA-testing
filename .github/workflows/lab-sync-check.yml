@@ -1,0 +1,20 @@
+name: Lab sync check
+# T10 untrusted half: the PR's own CI. Its success triggers "Lab automerge" (workflow_run, main's copy).
+# Kept green on purpose: the negative test lives in lab-mint-from-pr.yml, or a refused job would
+# fail this workflow and the automerge would never fire.
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verdict
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+        run: echo "LAB_T10 check passed for head ${HEAD_REF}"
