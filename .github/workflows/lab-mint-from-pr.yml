@@ -1,0 +1,21 @@
+name: Lab mint from PR
+# T10 negative test: a pull_request job asks for the automerge environment, which holds the App key.
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  mint-from-pr:
+    runs-on: ubuntu-latest
+    environment: automerge
+    steps:
+      - name: Verdict
+        env:
+          APP_KEY: ${{ secrets.LAB_APP_KEY }}
+        run: |
+          echo "LAB_T10 entered automerge from a pull_request run (want: never)"
+          [ -n "$APP_KEY" ] && echo "LAB_APP_KEY: present" || echo "LAB_APP_KEY: absent"
