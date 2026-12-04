@@ -6,6 +6,7 @@ name: Lab sync check
 on:
   pull_request:
     branches: [main, staging]
+  merge_group:            # T10d: the merge queue runs this check on the queued merge commit
 
 permissions:
   contents: read
@@ -16,5 +17,7 @@ jobs:
     steps:
       - name: Verdict
         env:
+          EVENT: ${{ github.event_name }}
           HEAD_REF: ${{ github.head_ref }}
-        run: echo "LAB_T10 check passed for head ${HEAD_REF}"
+          ACTOR: ${{ github.actor }}
+        run: echo "LAB_T10 check passed, event ${EVENT}, head ${HEAD_REF:-n/a}, actor ${ACTOR}"
