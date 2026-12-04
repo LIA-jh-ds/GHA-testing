@@ -42,6 +42,11 @@ jobs:
           pr=$(gh pr list --repo "$REPO" --head staging --base main --state open --json number,headRefOid \
             --jq ".[] | select(.headRefOid == \"$HEAD_SHA\") | .number")
           if [ -z "$pr" ]; then echo "LAB_T10 no open staging PR at the checked commit"; exit 1; fi
-          # --match-head-commit: refuse if the PR moved after the check passed
-          gh pr merge "$pr" --repo "$REPO" --merge --match-head-commit "$HEAD_SHA"
-          echo "LAB_T10 merged PR #$pr at the checked commit"
+          # REST merge, not `gh pr merge`: gh pre-checks the BLOCKED state and refuses before the server
+          # can apply the App's ruleset bypass. sha= refuses if the PR moved after the check passed.
+          if res=$(gh api -X PUT "repos/$REPO/pulls/$pr/merge" -f merge_method=merge -f sha="$HEAD_SHA" --jq .message 2>&1); then
+            echo "LAB_T10 merged PR #$pr at the checked commit: $res"
+          else
+            echo "LAB_T10 merge refused for PR #$pr: $res"
+            exit 1
+          fi
