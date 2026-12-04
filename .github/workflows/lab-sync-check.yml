@@ -5,7 +5,7 @@ name: Lab sync check
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, staging]
 
 permissions:
   contents: read

@@ -1,8 +1,8 @@
 name: Lab automerge
 # T10 trusted half (G2C step 8 model): runs main's copy after "Lab sync check" succeeds. Only for a
-# same-repo PR from staging, it mints a 1-hour GitHub App token (key in the main-only automerge env)
-# and merges the PR. The ruleset on main requires 1 approval; the App is on its bypass list, so no
-# fake approval is needed. Prints verdicts only.
+# same-repo sync PR (staging -> main, production -> staging) it mints a 1-hour GitHub App token (key
+# in the main-only automerge env; workflow_run always runs on main, whatever the PR's base) and merges.
+# Rulesets on main and staging require 1 approval; the App bypasses them. Prints verdicts only.
 
 on:
   workflow_run:
@@ -17,7 +17,7 @@ jobs:
     if: >-
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'pull_request' &&
-      github.event.workflow_run.head_branch == 'staging' &&
+      (github.event.workflow_run.head_branch == 'staging' || github.event.workflow_run.head_branch == 'production') &&
       github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
     environment: automerge
@@ -35,17 +35,24 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           REPO: ${{ github.repository }}
+          REF: ${{ github.ref }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           APP_SLUG: ${{ steps.app.outputs.app-slug }}
         run: |
-          echo "LAB_T10 token minted for app ${APP_SLUG}"
-          pr=$(gh pr list --repo "$REPO" --head staging --base main --state open --json number,headRefOid \
+          case "$HEAD_BRANCH" in
+            staging) BASE=main ;;
+            production) BASE=staging ;;
+            *) echo "LAB_T10 not a sync head: refused"; exit 1 ;;
+          esac
+          echo "LAB_T10 token minted for app ${APP_SLUG} in a job on ${REF}, sync ${HEAD_BRANCH} -> ${BASE}"
+          pr=$(gh pr list --repo "$REPO" --head "$HEAD_BRANCH" --base "$BASE" --state open --json number,headRefOid \
             --jq ".[] | select(.headRefOid == \"$HEAD_SHA\") | .number")
-          if [ -z "$pr" ]; then echo "LAB_T10 no open staging PR at the checked commit"; exit 1; fi
+          if [ -z "$pr" ]; then echo "LAB_T10 no open ${HEAD_BRANCH} -> ${BASE} PR at the checked commit"; exit 1; fi
           # REST merge, not `gh pr merge`: gh pre-checks the BLOCKED state and refuses before the server
           # can apply the App's ruleset bypass. sha= refuses if the PR moved after the check passed.
           if res=$(gh api -X PUT "repos/$REPO/pulls/$pr/merge" -f merge_method=merge -f sha="$HEAD_SHA" --jq .message 2>&1); then
-            echo "LAB_T10 merged PR #$pr at the checked commit: $res"
+            echo "LAB_T10 merged PR #$pr (${HEAD_BRANCH} -> ${BASE}) at the checked commit: $res"
           else
             echo "LAB_T10 merge refused for PR #$pr: $res"
             exit 1
