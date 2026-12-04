@@ -1,0 +1,19 @@
+name: Lab staging build
+# T10c: stands in for ProReNata's build after a merge into staging (a push). Its success triggers
+# "Lab sync generate" (workflow_run, main's copy), which opens the staging -> main sync PR as the App.
+
+on:
+  push:
+    branches: [staging]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verdict
+        env:
+          SHA: ${{ github.sha }}
+        run: echo "LAB_T10c staging build at ${SHA}"

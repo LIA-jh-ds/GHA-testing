@@ -1,0 +1,43 @@
+name: Lab sync generate
+# T10c (step 8, goal 4 option B): after a push build on staging, open the staging -> main sync PR as
+# the App. Runs on main (workflow_run), so the main-only automerge env admits it. The question: does a
+# PR created with an App token trigger its pull_request workflows (Lab sync check, then Lab automerge)?
+
+on:
+  workflow_run:
+    workflows: ["Lab staging build"]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  generate:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'staging' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    environment: automerge
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.LAB_APP_CLIENT_ID }}
+          private-key: ${{ secrets.LAB_APP_KEY }}
+          repositories: GHA-testing
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Open the sync PR as the App
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          REPO: ${{ github.repository }}
+          REF: ${{ github.ref }}
+        run: |
+          existing=$(gh pr list --repo "$REPO" --head staging --base main --state open --json number --jq '.[0].number')
+          if [ -n "$existing" ]; then echo "LAB_T10c sync PR #$existing already open, nothing to create"; exit 0; fi
+          url=$(gh pr create --repo "$REPO" --head staging --base main \
+            --title "[Automated] Merge staging into main" --body "Opened by the lab App (T10c).")
+          echo "LAB_T10c opened ${url##*/} as the App, job on ${REF}"
