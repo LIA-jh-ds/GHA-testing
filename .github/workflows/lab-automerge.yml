@@ -58,8 +58,11 @@ jobs:
               gh pr comment "$pr" --repo "$REPO" --body "App shadow: would merge #$pr at $HEAD_SHA (merge state as seen by the App: $state)" >/dev/null
               echo "LAB_T10 shadow: commented on PR #$pr, merge state ${state}, nothing merged" ;;
             queue)
-              # T10d: enqueue; the queue re-runs the required check on a merge_group commit
-              if res=$(gh pr merge "$pr" --repo "$REPO" --auto --merge --match-head-commit "$HEAD_SHA" 2>&1); then
+              # T10d: enqueue via GraphQL, not `gh pr merge --auto`: gh sees the PR as BLOCKED (review) and
+              # falls back to auto-merge instead of enqueueing. expectedHeadOid refuses if the PR moved.
+              node=$(gh pr view "$pr" --repo "$REPO" --json id --jq .id)
+              if res=$(gh api graphql -f query='mutation($id:ID!,$sha:GitObjectID!){enqueuePullRequest(input:{pullRequestId:$id,expectedHeadOid:$sha}){mergeQueueEntry{position state}}}' \
+                  -f id="$node" -f sha="$HEAD_SHA" --jq '.data.enqueuePullRequest.mergeQueueEntry | "position \(.position), \(.state)"' 2>&1); then
                 echo "LAB_T10 enqueued PR #$pr: $res"
               else
                 echo "LAB_T10 enqueue refused for PR #$pr: $res"; exit 1
