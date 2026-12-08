@@ -3,9 +3,10 @@ name: Lab PR probe
 # T4 merged PR into the release env, T7 repo secret baseline. Prints verdicts only, never values.
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, closed]
-    branches: [main]
+  # pull_request:
+  #   types: [opened, synchronize, reopened, closed]
+  #   branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read

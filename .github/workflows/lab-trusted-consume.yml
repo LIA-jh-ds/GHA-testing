@@ -4,9 +4,10 @@ name: Lab trusted consume
 # (printed untrusted text could inject workflow commands), only its hash.
 
 on:
-  workflow_run:
-    workflows: ["Lab untrusted build"]
-    types: [completed]
+  # workflow_run:
+  #   workflows: ["Lab untrusted build"]
+  #   types: [completed]
+  workflow_dispatch:
 
 permissions:
   contents: read
