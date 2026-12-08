@@ -57,6 +57,22 @@ jobs:
               state=$(gh pr view "$pr" --repo "$REPO" --json mergeStateStatus --jq .mergeStateStatus)
               gh pr comment "$pr" --repo "$REPO" --body "App shadow: would merge #$pr at $HEAD_SHA (merge state as seen by the App: $state)" >/dev/null
               echo "LAB_T10 shadow: commented on PR #$pr, merge state ${state}, nothing merged" ;;
+            approve-queue)
+              # T10f: does an App's approval satisfy "1 approving review by reviewers with write access"?
+              # GitHub refuses an approval on the App's own PR, so the PR must be authored by someone else.
+              if res=$(gh api -X POST "repos/$REPO/pulls/$pr/reviews" -f event=APPROVE -f commit_id="$HEAD_SHA" \
+                  -f body="Approved by the sync App after the checks passed" --jq .state 2>&1); then
+                echo "LAB_T10 approved PR #$pr as the App: $res"
+              else
+                echo "LAB_T10 approve refused for PR #$pr: $res"; exit 1
+              fi
+              node=$(gh pr view "$pr" --repo "$REPO" --json id --jq .id)
+              if res=$(gh api graphql -f query='mutation($id:ID!,$sha:GitObjectID!){enqueuePullRequest(input:{pullRequestId:$id,expectedHeadOid:$sha}){mergeQueueEntry{position state}}}' \
+                  -f id="$node" -f sha="$HEAD_SHA" --jq '.data.enqueuePullRequest.mergeQueueEntry | "position \(.position), \(.state)"' 2>&1); then
+                echo "LAB_T10 enqueued PR #$pr after the App's approval: $res"
+              else
+                echo "LAB_T10 enqueue refused for PR #$pr: $res"; exit 1
+              fi ;;
             queue)
               # T10d: enqueue via GraphQL, not `gh pr merge --auto`: gh sees the PR as BLOCKED (review) and
               # falls back to auto-merge instead of enqueueing. expectedHeadOid refuses if the PR moved.
