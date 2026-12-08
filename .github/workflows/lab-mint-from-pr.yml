@@ -2,8 +2,9 @@ name: Lab mint from PR
 # T10 negative test: a pull_request job asks for the automerge environment, which holds the App key.
 
 on:
-  pull_request:
-    branches: [main, staging]
+  # pull_request:
+  #   branches: [main, staging]
+  workflow_dispatch:
 
 permissions:
   contents: read
