@@ -1,0 +1,74 @@
+name: Lab promote seed
+# PRNJ-20551 Phase 2b: pushes a tiny rc image labelled like build-eketorp does, so lab-promote.yml has something to promote.
+# Dispatch on staging: lab gh workflow run lab-promote-seed.yml --ref staging -f mode=rc
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "rc = valid rc image; wrong-tree = rc labelled with another tree; conflict = valid rc + an existing X.Y.Z with another digest"
+        type: choice
+        options: [rc, wrong-tree, conflict]
+        default: rc
+
+permissions:
+  contents: read
+  packages: write
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  REPO: ghcr.io/lia-jh-ds/gha-testing/eketorp
+
+jobs:
+  seed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Parse and increment version (same as the promote workflow)
+        id: version-minor
+        uses: reecetech/version-increment@28d33de033e97a304f77238d6a5db26039ca15d6 # 2026.8.4
+        with:
+          scheme: semver
+          increment: minor
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build and push labelled images
+        env:
+          INCREMENTED_VERSION: ${{ steps.version-minor.outputs.version }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          VERSION="${INCREMENTED_VERSION%%?pre*}"
+          TREE=$(git rev-parse 'HEAD^{tree}')
+          [[ $MODE == wrong-tree ]] && TREE=0000000000000000000000000000000000000000
+          echo "LAB_SEED mode=$MODE version=$VERSION tree=$TREE"
+
+          printf 'FROM busybox:1.37\nARG V\nRUN echo "$V" > /version.txt\n' > Dockerfile.lab
+          docker buildx build --push -f Dockerfile.lab --build-arg "V=$VERSION" \
+            --label "se.prorenata.source-tree=$TREE" \
+            --label "org.opencontainers.image.version=$VERSION" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --tag "$REPO:rc-$VERSION" --tag "$REPO:cypress_$VERSION" .
+
+          printf 'FROM %s\nRUN touch /batchjob\n' "$REPO:rc-$VERSION" > Dockerfile.batchjob
+          docker buildx build --push -f Dockerfile.batchjob --tag "$REPO:rc-$VERSION-batchjob" .
+
+          if [[ $MODE == conflict ]]; then
+            docker buildx build --push -f Dockerfile.lab --build-arg "V=not-$VERSION" \
+              --label "org.opencontainers.image.version=not-$VERSION" --tag "$REPO:$VERSION" .
+          fi
+
+          for tag in "rc-$VERSION" "rc-$VERSION-batchjob" "$VERSION"; do
+            echo "LAB_SEED $tag $(docker buildx imagetools inspect "$REPO:$tag" --format '{{json .Manifest.Digest}}' 2>/dev/null || echo absent)"
+          done
