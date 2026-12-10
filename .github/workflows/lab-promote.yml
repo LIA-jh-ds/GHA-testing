@@ -1,0 +1,226 @@
+name: Lab promote
+run-name: Promote [${{ github.head_ref }} → ${{ github.base_ref }}]
+# LAB COPY of ProReNataJournal promote_prod.yaml (PRNJ-20551 Phase 2b): ghcr.io, no Slack, Klinta stubbed.
+# After a release PR (staging -> production) merges, retags the rc image QA tested as X.Y.Z without rebuilding.
+# The promote job waits for a QA approval on the `production-promotion` environment.
+
+on:
+  pull_request:
+    types:
+      - "closed"
+    branches:
+      - "production"
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: promote-production
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  resolve:
+    if: ${{ github.event.pull_request.merged == true && github.head_ref == 'staging' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      VERSION: ${{ steps.resolve.outputs.VERSION }}
+      SOURCE_TAG: ${{ steps.resolve.outputs.SOURCE_TAG }}
+      EXPECTED_TREE: ${{ steps.resolve.outputs.EXPECTED_TREE }}
+      DIGEST: ${{ steps.verify.outputs.DIGEST }}
+
+    steps:
+      - name: Checkout the production merge commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+
+      - name: Parse and increment version (release)
+        id: version-minor
+        uses: reecetech/version-increment@28d33de033e97a304f77238d6a5db26039ca15d6 # 2026.8.4
+        with:
+          scheme: semver
+          increment: minor
+
+      - name: Resolve release
+        id: resolve
+        env:
+          INCREMENTED_VERSION: ${{ steps.version-minor.outputs.version }}
+        run: |
+          VERSION="${INCREMENTED_VERSION%%?pre*}"
+          EXPECTED_TREE=$(git rev-parse 'HEAD^{tree}')
+          {
+            echo "VERSION=$VERSION"
+            echo "SOURCE_TAG=rc-$VERSION"
+            echo "EXPECTED_TREE=$EXPECTED_TREE"
+          } >> "$GITHUB_OUTPUT"
+          echo "Promoting rc-$VERSION -> $VERSION (production tree $EXPECTED_TREE)"
+
+      # Fails before QA is asked to approve, when the rc image does not hold the merged code.
+      - name: Verify rc image
+        id: verify
+        uses: ./.github/actions/promote-image
+        with:
+          COMMAND: verify
+          DOCKER_REPO: ghcr.io/lia-jh-ds/gha-testing/eketorp
+          SOURCE_TAG: ${{ steps.resolve.outputs.SOURCE_TAG }}
+          EXPECTED_TREE: ${{ steps.resolve.outputs.EXPECTED_TREE }}
+          EXPECTED_VERSION: ${{ steps.resolve.outputs.VERSION }}
+          DOCKERHUB_USERNAME: ${{ github.actor }}
+          DOCKERHUB_TOKEN: ${{ github.token }}
+          REGISTRY: ghcr.io
+
+      - name: Summary
+        env:
+          VERSION: ${{ steps.resolve.outputs.VERSION }}
+          DIGEST: ${{ steps.verify.outputs.DIGEST }}
+          DOCKER_REPO: ghcr.io/lia-jh-ds/gha-testing/eketorp
+        run: |
+          {
+            echo "### 🔒 Waiting for QA approval"
+            echo "Approving promotes \`$DOCKER_REPO:rc-$VERSION\` (\`$DIGEST\`) to \`$VERSION\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  promote:
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production-promotion
+    permissions:
+      contents: write
+      packages: write
+    env:
+      KLINTA_WEBHOOK_URL: ${{ secrets.KLINTA_WEBHOOK_URL }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+
+      - name: Promote Eketorp image
+        id: promote-eketorp
+        uses: ./.github/actions/promote-image
+        with:
+          COMMAND: promote
+          DOCKER_REPO: ghcr.io/lia-jh-ds/gha-testing/eketorp
+          SOURCE_TAG: ${{ needs.resolve.outputs.SOURCE_TAG }}
+          TARGET_TAGS: |
+            ${{ needs.resolve.outputs.VERSION }}
+            production
+          MOVABLE_TAGS: production
+          EXPECTED_TREE: ${{ needs.resolve.outputs.EXPECTED_TREE }}
+          EXPECTED_VERSION: ${{ needs.resolve.outputs.VERSION }}
+          DOCKERHUB_USERNAME: ${{ github.actor }}
+          DOCKERHUB_TOKEN: ${{ github.token }}
+          REGISTRY: ghcr.io
+
+      - name: Check the approved digest was promoted
+        env:
+          APPROVED: ${{ needs.resolve.outputs.DIGEST }}
+          PROMOTED: ${{ steps.promote-eketorp.outputs.DIGEST }}
+        run: |
+          if [[ $APPROVED != "$PROMOTED" ]]; then
+            echo "::error::rc tag moved after approval was requested: approved $APPROVED, found $PROMOTED"
+            exit 1
+          fi
+
+      # Batchjob is built FROM the eketorp image, so it carries the same tree and version labels.
+      - name: Promote batchjob image
+        id: promote-batchjob
+        uses: ./.github/actions/promote-image
+        with:
+          COMMAND: promote
+          DOCKER_REPO: ghcr.io/lia-jh-ds/gha-testing/eketorp
+          SOURCE_TAG: ${{ needs.resolve.outputs.SOURCE_TAG }}-batchjob
+          TARGET_TAGS: |
+            ${{ needs.resolve.outputs.VERSION }}-batchjob
+            production-batchjob
+          MOVABLE_TAGS: production-batchjob
+          EXPECTED_TREE: ${{ needs.resolve.outputs.EXPECTED_TREE }}
+          EXPECTED_VERSION: ${{ needs.resolve.outputs.VERSION }}
+          DOCKERHUB_USERNAME: ${{ github.actor }}
+          DOCKERHUB_TOKEN: ${{ github.token }}
+          REGISTRY: ghcr.io
+
+      # Replaces the cypress_production build the target-branch workflow did on a release merge.
+      - name: Promote E2E image
+        id: promote-e2e
+        continue-on-error: true
+        env:
+          DOCKER_REPO: ghcr.io/lia-jh-ds/gha-testing/eketorp
+          VERSION: ${{ needs.resolve.outputs.VERSION }}
+          PROD_BRANCH: production
+        run: docker buildx imagetools create --tag "$DOCKER_REPO:cypress_$PROD_BRANCH" "$DOCKER_REPO:cypress_$VERSION"
+
+      - name: Warn on E2E image promotion failure
+        if: ${{ steps.promote-e2e.outcome == 'failure' }}
+        run: echo "::warning::cypress_production was not updated (non-blocking)."
+
+      - name: Git tag the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.resolve.outputs.VERSION }}
+          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+        run: |
+          EXISTING_SHA=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$VERSION" --jq .object.sha 2>/dev/null || true)
+          if [[ -z $EXISTING_SHA ]]; then
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$VERSION" -f "sha=$MERGE_SHA" > /dev/null
+            echo "✅ Tagged $MERGE_SHA as $VERSION"
+          elif [[ $EXISTING_SHA == "$MERGE_SHA" ]]; then
+            echo "= Tag $VERSION already points at $MERGE_SHA"
+          else
+            echo "::error::Tag $VERSION already points at $EXISTING_SHA, not the production merge commit $MERGE_SHA"
+            exit 1
+          fi
+
+      - name: Lab stub - Klinta hook
+        run: echo "LAB_KLINTA_STUB imageTagName=${{ needs.resolve.outputs.VERSION }}"
+
+      - name: Invoke deployment hook
+        id: klinta-hook
+        if: ${{ env.KLINTA_WEBHOOK_URL != '' }}
+        continue-on-error: true   # Klinta only updates ClickUp fields; must not block the release
+        uses: distributhor/workflow-webhook@2381f0e9c7b6bf061fb1405bd0804b8706116369 # v3
+        with:
+          webhook_url: ${{ env.KLINTA_WEBHOOK_URL }}
+          data: '{ "imageTagName": "${{ needs.resolve.outputs.VERSION }}" }'
+
+      - name: Warn on Klinta hook failure
+        if: ${{ steps.klinta-hook.outcome == 'failure' }}
+        run: echo "::warning::Klinta deployment hook failed (non-blocking). Check Klinta logs."
+
+      - name: Summary
+        env:
+          VERSION: ${{ needs.resolve.outputs.VERSION }}
+          EKETORP_DIGEST: ${{ steps.promote-eketorp.outputs.DIGEST }}
+          BATCHJOB_DIGEST: ${{ steps.promote-batchjob.outputs.DIGEST }}
+          DOCKER_REPO: ghcr.io/lia-jh-ds/gha-testing/eketorp
+        run: |
+          {
+            echo "### 🚀 Promoted $VERSION"
+            echo "| Image | Digest |"
+            echo "|---|---|"
+            echo "| \`$DOCKER_REPO:$VERSION\` | \`$EKETORP_DIGEST\` |"
+            echo "| \`$DOCKER_REPO:$VERSION-batchjob\` | \`$BATCHJOB_DIGEST\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+
+  notify:
+    needs:
+      - resolve
+      - promote
+    if: ${{ always() && needs.resolve.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Lab stub - Slack message
+        run: |
+          echo "LAB_SLACK resolve=${{ needs.resolve.result }} promote=${{ needs.promote.result }}"
+          echo "LAB_SLACK version=${{ needs.resolve.outputs.VERSION || 'N/A' }} digest=${{ needs.resolve.outputs.DIGEST || 'N/A' }}"
+          echo "LAB_SLACK ${{ needs.promote.result == 'success' && format('Ready to deploy: set eketorpImageTag={0}', needs.resolve.outputs.VERSION) || 'Do not deploy' }}"
