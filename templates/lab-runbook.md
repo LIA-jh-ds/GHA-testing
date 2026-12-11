@@ -35,16 +35,49 @@ bump() { echo "$1 $(date -u +%FT%TZ)" >> lab.txt && git commit -qam "lab: $1" &&
 
 ## 2. One-time setup
 
+### 2a. Clean slate
+
+Earlier labs leave rulesets, environment protections and workflows switched on. `lab_clean_slate` saves all three, then:
+- disables the repository rulesets
+- removes reviewers, wait timers and branch policies from the environments
+- keeps only the workflows matching the regex active
+
+`lab_restore` in Cleanup puts back exactly what was saved. If this lab needs one of them, keep it: `export LAB_KEEP_RULESETS='^<name>$'` and/or `LAB_KEEP_ENVIRONMENTS='^<name>$'` before the call.
+
 ```bash
-lab git switch <branch> && lab git pull --ff-only
-lab_isolate '^Lab <name>' | out "2 isolate (keep only the lab workflows)"
-# Optional, if the lab needs them:
-# lab_env <environment> <branch-pattern> | out "2 environment"
-# lab_dummy <SECRET_NAME> [<environment>] | out "2 dummy secret sha256"
+lab_status | out "2a before (what earlier labs left switched on)"
+lab_clean_slate '^Lab <name>' | out "2a clean slate"
+lab_status | out "2a after (expect: rulesets disabled, environments open, only Lab <name> active)"
+```
+
+`lab_status` also reports classic branch protection and the Actions token defaults. Those are never changed automatically: fix them in the UI if they get in the way, and note it under "UI-only settings" below.
+
+### 2b. Register new workflows on `main`
+
+A new workflow only runs once it has been merged to `main` (the default branch), even when the test runs on another branch. Skip this step if every lab workflow already exists on `main`.
+
+```bash
+lab git fetch origin main
+lab git switch -C lab-<name>-register origin/main
 python3 -I /Users/jh/projects/GHA-testing/templates/lab-gen.py /Users/jh/projects/<project>/localfiles/<ticket>-lab-spec.py
 cp -R /Users/jh/projects/<project>/localfiles/<ticket>-lab/.github/. .github/
-docker run --rm -v "$PWD":/repo:ro -w /repo rhysd/actionlint:latest .github/workflows/lab-<name>.yml 2>&1 | out "2 actionlint (expect no output)"
-git add .github && git commit -m "lab: <ticket> files" && lab git push origin <branch> 2>&1 | out "2 push lab files"
+docker run --rm -v "$PWD":/repo:ro -w /repo rhysd/actionlint:latest .github/workflows/lab-<name>.yml 2>&1 | out "2b actionlint (expect no output)"
+git add .github && git commit -qm "lab: register <ticket> workflows" && lab git push -u origin lab-<name>-register 2>&1 | out "2b push register branch"
+lab_pr_merge main lab-<name>-register "lab: register <ticket> workflows" "<what they do and what triggers them>" | out "2b merge to main"
+lab gh workflow list --all --json name,state --jq '.[] | select(.name | test("^Lab <name>")) | "\(.state)\t\(.name)"' | out "2b registered (expect active)"
+```
+
+A workflow registered after 2a is not in the saved state, so `lab_restore` leaves it active. Cleanup disables it.
+
+### 2c. Lab branch and settings
+
+```bash
+lab git fetch origin main
+lab git switch -C <branch> origin/main
+# Optional, if the lab needs them:
+# lab_env <environment> <branch-pattern> | out "2c environment"
+# lab_dummy <SECRET_NAME> [<environment>] | out "2c dummy secret sha256"
+lab git push -u origin <branch> 2>&1 | out "2c push lab branch"
 ```
 
 UI-only settings (write down exactly what you set, so Cleanup can undo it): <Settings > Environments / Rulesets / Actions settings>
@@ -68,9 +101,13 @@ lab_finish "$RUN_T1" | out "T1 result (expect <exact lines>)"
 ## 5. Cleanup
 
 ```bash
-lab_restore | out "5 restore workflow states"
 lab_tags_delete '<lab-tag-regex>'          # dry run: check the list
 lab_tags_delete '<lab-tag-regex>' --yes | out "5 delete lab tags"
+lab git push origin --delete <branch> lab-<name>-register 2>&1 | out "5 delete lab branches"
+lab git switch staging && lab git branch -D <branch> lab-<name>-register
+lab_restore | out "5 restore rulesets, environments, workflows"
+lab gh workflow disable "Lab <name>" && echo disabled | out "5 disable this lab's workflow (stays registered on main)"
+lab_status | out "5 after (expect the same as '2a before', plus this lab's workflow disabled)"
 lab_runs 5 | out "5 last runs (nothing still running)"
 ```
 
@@ -91,8 +128,11 @@ lab_runs 5 | out "5 last runs (nothing still running)"
 | `command not found: lab_finish` | lab.sh not sourced in this shell | `source ~/.config/gh-lab/lab.sh` |
 | `HTTP 403 Resource not accessible by personal access token` | Token lacks a permission | Add it (`templates/lab-token.md`) or do the step in the UI |
 | `workflow … not found on the default branch` | `workflow_dispatch` file not pushed yet | Push the lab files (step 2) |
-| `lab_isolate: … exists; run lab_restore first` | An earlier lab did not restore | `lab_restore`, then isolate again |
-| A run never starts | The workflow is disabled by `lab_isolate` | Its name must match the keep regex |
+| `lab_clean_slate: … exists; run lab_restore first` | An earlier lab did not restore | `lab_restore`, then step 2a again |
+| `could not read rulesets (token needs Administration …)` | Token lacks Administration: Read and write | Add it (`templates/lab-token.md`) |
+| A run never starts | The workflow is disabled, or not on `main` yet | The keep regex must match its name; register it (2b) |
+| Push or merge to `main` rejected (GH013) | A ruleset is still active | `lab_status`; it was kept (`LAB_KEEP_RULESETS`) or is org-level |
+| Deployment waits for approval or `not allowed to deploy` | An environment kept its protection | `lab_status`; check `LAB_KEEP_ENVIRONMENTS` |
 | `unreplaced production references` from lab-gen | New `vars.`/`secrets.` in the real workflow | Add a SUBS entry, or ALLOW it if a step's own `if:` skips it |
 | `pattern not found` from lab-gen | The real workflow changed | Update the spec; `--check` shows the diff |
 | Push to `main` rejected (GH013) | Lab rulesets cover `main` | Use a lab branch, not `main` |

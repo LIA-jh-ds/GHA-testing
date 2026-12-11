@@ -22,7 +22,7 @@ Helpers: `source lab.sh`. Every command goes through `lab` / `lab_api`, which re
 |---|---|
 | `~/.config/gh-lab/lab.sh` | Entry point: `source` it in every lab terminal |
 | `~/.config/gh-lab/lab.env` | Lab identity: repo, dir, origin, forbidden owners, production probe repo |
-| `~/.config/gh-lab/lab-lib.sh` | Guard and helpers: `lab_selftest`, `lab_isolate`/`lab_restore`, `lab_dispatch`, `lab_run_for_commit`, `lab_waitgate`, `lab_finish`, `lab_verdicts`, `lab_pr_merge`, `lab_tags`, `lab_tags_delete`, `lab_dummy`, `lab_env`, `out` |
+| `~/.config/gh-lab/lab-lib.sh` | Guard and helpers: `lab_selftest`, `lab_status`, `lab_clean_slate`/`lab_restore` (rulesets, environments, workflows), `lab_isolate` (workflows only), `lab_dispatch`, `lab_run_for_commit`, `lab_waitgate`, `lab_finish`, `lab_verdicts`, `lab_pr_merge`, `lab_tags`, `lab_tags_delete`, `lab_dummy`, `lab_env`, `out` |
 | `templates/lab-runbook.md` | Runbook skeleton: results, setup, one section per test, cleanup, troubleshooting |
 | `templates/lab-gen.py` + `lab-spec.example.py` | Turns a real workflow into a lab copy (substitutions, stubs, fault steps; fails on leftover `vars.`/`secrets.`) |
 | `templates/lab-token.md` | Fine-grained token: scope, permissions, use, delete |
@@ -31,7 +31,7 @@ Helpers: `source lab.sh`. Every command goes through `lab` / `lab_api`, which re
 1. Token: follow `templates/lab-token.md`.
 2. Copy `templates/lab-runbook.md` to `<project>/snippets/<ticket>-lab-1.md`, and `templates/lab-spec.example.py` to `<project>/localfiles/<ticket>-lab-spec.py` (both git-excluded in the source repo).
 3. Fill in the question and the tests T1..Tn first, then the spec.
-4. Run the runbook top to bottom. Record every run id and verdict in its Results table.
+4. Run the runbook top to bottom. Step 2 starts from a clean slate (`lab_clean_slate`) and registers new workflows on `main`. Record every run id and verdict in its Results table.
 5. Cleanup is not optional: `lab_restore`, delete lab tags/packages/settings and the token.
 
 Rules: the lab uses `GITHUB_TOKEN`, ghcr.io and dummy secrets only. External calls (Slack, webhooks, deploys) become `LAB_` echo stubs. Never copy a production secret or variable value into the lab.

@@ -21,13 +21,13 @@ Repository permissions. Leave everything else at **No access**.
 | Contents | Read and write | push branches, create and delete tags and refs |
 | Workflows | Read and write | push changes under `.github/workflows/` |
 | Pull requests | Read and write | create and merge lab PRs |
-| Environments | Read and write | `lab_env`, branch policies |
+| Environments | Read and write | `lab_env`, environment secrets and variables |
 | Secrets | Read and write | `lab_dummy` |
-| Administration | Read and write | rulesets and environment protection rules (only if the lab needs them) |
+| Administration | Read and write | `lab_clean_slate` / `lab_restore` (rulesets, environment protection rules and branch policies) |
 | Deployments | Read and write | approving environment gates from the CLI (otherwise approve in the UI) |
 | Metadata | Read | added automatically |
 
-Use the fewest permissions the lab needs: a lab that only runs workflows needs Actions, Contents and Workflows.
+Use the fewest permissions the lab needs: a lab that only runs workflows needs Actions, Contents, Workflows and Pull requests. Add Administration for the clean slate (step 2a of the runbook).
 
 ## Use
 
