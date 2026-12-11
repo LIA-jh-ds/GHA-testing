@@ -1,13 +1,13 @@
 name: Lab promote
-run-name: Promote [${{ github.head_ref }} → ${{ github.base_ref }}]
+run-name: Promote [production @ ${{ github.sha }}]
 # LAB COPY of ProReNataJournal promote_prod.yaml (PRNJ-20551 Phase 2b): ghcr.io, no Slack, Klinta stubbed.
 # After a release PR (staging -> production) merges, retags the rc image QA tested as X.Y.Z without rebuilding.
 # The promote job waits for a QA approval on the `production-promotion` environment.
+# Triggered by the merge's push, not pull_request: closed, because the environment's branch policy
+# checks the run's ref, and pull_request runs carry refs/pull/N/merge.
 
 on:
-  pull_request:
-    types:
-      - "closed"
+  push:
     branches:
       - "production"
 
@@ -24,8 +24,31 @@ defaults:
     shell: bash
 
 jobs:
+  release-pr:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      NUMBER: ${{ steps.find.outputs.NUMBER }}
+
+    steps:
+      - name: Find the staging -> production PR this push merged
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAGING_BRANCH: staging
+          PROD_BRANCH: production
+        run: |
+          NUMBER=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq \
+            "[.[] | select(.merged_at != null and .merge_commit_sha == \"$GITHUB_SHA\" and .base.ref == \"$PROD_BRANCH\" and .head.ref == \"$STAGING_BRANCH\")][0].number // empty")
+          echo "NUMBER=$NUMBER" >> "$GITHUB_OUTPUT"
+          if [[ -n $NUMBER ]]; then echo "Release PR #$NUMBER"; else echo "Not a release merge; nothing to promote."; fi
+
   resolve:
-    if: ${{ github.event.pull_request.merged == true && github.head_ref == 'staging' }}
+    needs: release-pr
+    if: ${{ needs.release-pr.outputs.NUMBER != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -38,7 +61,7 @@ jobs:
       - name: Checkout the production merge commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          ref: ${{ github.sha }}
 
       - name: Parse and increment version (release)
         id: version-minor
@@ -101,7 +124,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          ref: ${{ github.sha }}
 
       - name: Promote Eketorp image
         id: promote-eketorp
@@ -166,7 +189,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.resolve.outputs.VERSION }}
-          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+          MERGE_SHA: ${{ github.sha }}
         run: |
           EXISTING_SHA=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$VERSION" --jq .object.sha 2>/dev/null || true)
           if [[ -z $EXISTING_SHA ]]; then
