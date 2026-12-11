@@ -15,3 +15,23 @@ Proves GitHub Actions secret-isolation behavior with **dummy secrets only** (ran
 | T9 | Does the org audit log show who created a secret? | Org settings, audit log (UI) |
 
 Helpers: `source lab.sh`. Every command goes through `lab` / `lab_api`, which refuse to run unless repo, gh login (`~/.config/gh-lab`), origin and directory are all this lab.
+
+## How to start a lab (any project)
+
+| File | Purpose |
+|---|---|
+| `~/.config/gh-lab/lab.sh` | Entry point: `source` it in every lab terminal |
+| `~/.config/gh-lab/lab.env` | Lab identity: repo, dir, origin, forbidden owners, production probe repo |
+| `~/.config/gh-lab/lab-lib.sh` | Guard and helpers: `lab_selftest`, `lab_isolate`/`lab_restore`, `lab_dispatch`, `lab_run_for_commit`, `lab_waitgate`, `lab_finish`, `lab_verdicts`, `lab_pr_merge`, `lab_tags`, `lab_tags_delete`, `lab_dummy`, `lab_env`, `out` |
+| `templates/lab-runbook.md` | Runbook skeleton: results, setup, one section per test, cleanup, troubleshooting |
+| `templates/lab-gen.py` + `lab-spec.example.py` | Turns a real workflow into a lab copy (substitutions, stubs, fault steps; fails on leftover `vars.`/`secrets.`) |
+| `templates/lab-token.md` | Fine-grained token: scope, permissions, use, delete |
+| `templates/examples/prnj-20551-spec.py` | Worked example (promote lab) |
+
+1. Token: follow `templates/lab-token.md`.
+2. Copy `templates/lab-runbook.md` to `<project>/snippets/<ticket>-lab-1.md`, and `templates/lab-spec.example.py` to `<project>/localfiles/<ticket>-lab-spec.py` (both git-excluded in the source repo).
+3. Fill in the question and the tests T1..Tn first, then the spec.
+4. Run the runbook top to bottom. Record every run id and verdict in its Results table.
+5. Cleanup is not optional: `lab_restore`, delete lab tags/packages/settings and the token.
+
+Rules: the lab uses `GITHUB_TOKEN`, ghcr.io and dummy secrets only. External calls (Slack, webhooks, deploys) become `LAB_` echo stubs. Never copy a production secret or variable value into the lab.
