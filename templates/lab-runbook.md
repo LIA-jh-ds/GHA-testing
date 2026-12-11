@@ -21,10 +21,10 @@ The token is never written to disk.
 
 ```bash
 cd /Users/jh/projects/GHA-testing
+export LAB_LOG=/Users/jh/projects/<project>/localfiles/<ticket>-lab.log   # before the prompt: a pasted block would feed this line to read
 printf "lab token: "; read -rs GH_TOKEN; export GH_TOKEN; echo      # paste the fine-grained lab token, press Enter
-export LAB_LOG=/Users/jh/projects/<project>/localfiles/<ticket>-lab.log
 source ~/.config/gh-lab/lab.sh
-lab_selftest                                                         # want: selftest ok
+lab_selftest                                                         # want: log: <your LAB_LOG> ... selftest ok
 ```
 
 Ticket-specific helpers (built on lab-lib.sh; keep them short and paste them here):
