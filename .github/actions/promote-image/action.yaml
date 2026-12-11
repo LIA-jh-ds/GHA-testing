@@ -1,0 +1,75 @@
+name: Promote image
+description: |
+  Verifies that a release image was built from the expected git tree, then
+  (COMMAND=promote) points the target tags at its manifest digest without
+  rebuilding. Refuses to move an existing tag unless it is listed as movable.
+
+inputs:
+  COMMAND:
+    description: "verify or promote"
+    required: true
+  DOCKER_REPO:
+    description: Image repository, e.g. prorenata/eketorp
+    required: true
+  SOURCE_TAG:
+    description: Tag of the image QA tested, e.g. rc-3.107.0
+    required: true
+  TARGET_TAGS:
+    description: Newline-separated tags to point at the source digest (promote only)
+    required: false
+    default: ""
+  MOVABLE_TAGS:
+    description: Newline-separated subset of TARGET_TAGS that may be moved from another digest
+    required: false
+    default: ""
+  EXPECTED_TREE:
+    description: Git tree hash the image must have been built from (se.prorenata.source-tree label)
+    required: true
+  EXPECTED_VERSION:
+    description: Version the image must report (org.opencontainers.image.version label)
+    required: false
+    default: ""
+  REGISTRY:
+    description: Registry to log in to; empty means Docker Hub
+    required: false
+    default: ""
+  DOCKERHUB_USERNAME:
+    required: true
+  DOCKERHUB_TOKEN:
+    required: true
+
+outputs:
+  DIGEST:
+    description: Manifest digest of the source image
+    value: ${{ steps.promote.outputs.DIGEST }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Login to Registry
+      uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+      with:
+        registry: ${{ inputs.REGISTRY }}
+        username: ${{ inputs.DOCKERHUB_USERNAME }}
+        password: ${{ inputs.DOCKERHUB_TOKEN }}
+
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+    - name: Verify (and promote) image by digest
+      id: promote
+      shell: bash
+      env:
+        COMMAND: ${{ inputs.COMMAND }}
+        DOCKER_REPO: ${{ inputs.DOCKER_REPO }}
+        SOURCE_TAG: ${{ inputs.SOURCE_TAG }}
+        TARGET_TAGS: ${{ inputs.TARGET_TAGS }}
+        MOVABLE_TAGS: ${{ inputs.MOVABLE_TAGS }}
+        EXPECTED_TREE: ${{ inputs.EXPECTED_TREE }}
+        EXPECTED_VERSION: ${{ inputs.EXPECTED_VERSION }}
+      run: |
+        args=("$COMMAND" --repo "$DOCKER_REPO" --source-tag "$SOURCE_TAG" --expected-tree "$EXPECTED_TREE")
+        [[ -n $EXPECTED_VERSION ]] && args+=(--expected-version "$EXPECTED_VERSION")
+        while read -r tag; do [[ -n $tag ]] && args+=(--target-tag "$tag"); done <<< "$TARGET_TAGS"
+        while read -r tag; do [[ -n $tag ]] && args+=(--movable-tag "$tag"); done <<< "$MOVABLE_TAGS"
+        python3 "$GITHUB_ACTION_PATH/promote_image.py" "${args[@]}"

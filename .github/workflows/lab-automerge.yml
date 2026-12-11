@@ -39,6 +39,7 @@ jobs:
           HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          MODE: ${{ vars.LAB_MERGE_MODE || 'direct' }}
         run: |
           case "$HEAD_BRANCH" in
             staging) BASE=main ;;
@@ -49,11 +50,45 @@ jobs:
           pr=$(gh pr list --repo "$REPO" --head "$HEAD_BRANCH" --base "$BASE" --state open --json number,headRefOid \
             --jq ".[] | select(.headRefOid == \"$HEAD_SHA\") | .number")
           if [ -z "$pr" ]; then echo "LAB_T10 no open ${HEAD_BRANCH} -> ${BASE} PR at the checked commit"; exit 1; fi
-          # REST merge, not `gh pr merge`: gh pre-checks the BLOCKED state and refuses before the server
-          # can apply the App's ruleset bypass. sha= refuses if the PR moved after the check passed.
-          if res=$(gh api -X PUT "repos/$REPO/pulls/$pr/merge" -f merge_method=merge -f sha="$HEAD_SHA" --jq .message 2>&1); then
-            echo "LAB_T10 merged PR #$pr (${HEAD_BRANCH} -> ${BASE}) at the checked commit: $res"
-          else
-            echo "LAB_T10 merge refused for PR #$pr: $res"
-            exit 1
-          fi
+          echo "LAB_T10 mode ${MODE}"
+          case "$MODE" in
+            shadow)
+              # phase 1: prove token, permissions and PR lookup in the real repo, merge nothing
+              state=$(gh pr view "$pr" --repo "$REPO" --json mergeStateStatus --jq .mergeStateStatus)
+              gh pr comment "$pr" --repo "$REPO" --body "App shadow: would merge #$pr at $HEAD_SHA (merge state as seen by the App: $state)" >/dev/null
+              echo "LAB_T10 shadow: commented on PR #$pr, merge state ${state}, nothing merged" ;;
+            approve-queue)
+              # T10f: does an App's approval satisfy "1 approving review by reviewers with write access"?
+              # GitHub refuses an approval on the App's own PR, so the PR must be authored by someone else.
+              if res=$(gh api -X POST "repos/$REPO/pulls/$pr/reviews" -f event=APPROVE -f commit_id="$HEAD_SHA" \
+                  -f body="Approved by the sync App after the checks passed" --jq .state 2>&1); then
+                echo "LAB_T10 approved PR #$pr as the App: $res"
+              else
+                echo "LAB_T10 approve refused for PR #$pr: $res"; exit 1
+              fi
+              node=$(gh pr view "$pr" --repo "$REPO" --json id --jq .id)
+              if res=$(gh api graphql -f query='mutation($id:ID!,$sha:GitObjectID!){enqueuePullRequest(input:{pullRequestId:$id,expectedHeadOid:$sha}){mergeQueueEntry{position state}}}' \
+                  -f id="$node" -f sha="$HEAD_SHA" --jq '.data.enqueuePullRequest.mergeQueueEntry | "position \(.position), \(.state)"' 2>&1); then
+                echo "LAB_T10 enqueued PR #$pr after the App's approval: $res"
+              else
+                echo "LAB_T10 enqueue refused for PR #$pr: $res"; exit 1
+              fi ;;
+            queue)
+              # T10d: enqueue via GraphQL, not `gh pr merge --auto`: gh sees the PR as BLOCKED (review) and
+              # falls back to auto-merge instead of enqueueing. expectedHeadOid refuses if the PR moved.
+              node=$(gh pr view "$pr" --repo "$REPO" --json id --jq .id)
+              if res=$(gh api graphql -f query='mutation($id:ID!,$sha:GitObjectID!){enqueuePullRequest(input:{pullRequestId:$id,expectedHeadOid:$sha}){mergeQueueEntry{position state}}}' \
+                  -f id="$node" -f sha="$HEAD_SHA" --jq '.data.enqueuePullRequest.mergeQueueEntry | "position \(.position), \(.state)"' 2>&1); then
+                echo "LAB_T10 enqueued PR #$pr: $res"
+              else
+                echo "LAB_T10 enqueue refused for PR #$pr: $res"; exit 1
+              fi ;;
+            *)
+              # REST merge, not `gh pr merge`: gh pre-checks the BLOCKED state and refuses before the server
+              # can apply the App's ruleset bypass. sha= refuses if the PR moved after the check passed.
+              if res=$(gh api -X PUT "repos/$REPO/pulls/$pr/merge" -f merge_method=merge -f sha="$HEAD_SHA" --jq .message 2>&1); then
+                echo "LAB_T10 merged PR #$pr (${HEAD_BRANCH} -> ${BASE}) at the checked commit: $res"
+              else
+                echo "LAB_T10 merge refused for PR #$pr: $res"; exit 1
+              fi ;;
+          esac
