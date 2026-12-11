@@ -191,7 +191,10 @@ jobs:
           VERSION: ${{ needs.resolve.outputs.VERSION }}
           MERGE_SHA: ${{ github.sha }}
         run: |
-          EXISTING_SHA=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$VERSION" --jq .object.sha 2>/dev/null || true)
+          # On 404 gh prints the error body on stdout, so only trust the output when the call succeeded.
+          if ! EXISTING_SHA=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$VERSION" --jq .object.sha 2>/dev/null); then
+            EXISTING_SHA=""
+          fi
           if [[ -z $EXISTING_SHA ]]; then
             gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$VERSION" -f "sha=$MERGE_SHA" > /dev/null
             echo "✅ Tagged $MERGE_SHA as $VERSION"
