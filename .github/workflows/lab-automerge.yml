@@ -99,3 +99,4 @@ jobs:
                 echo "LAB_T10 merge refused for PR #$pr: $res"; exit 1
               fi ;;
           esac
+# lab drift lab-drift-s

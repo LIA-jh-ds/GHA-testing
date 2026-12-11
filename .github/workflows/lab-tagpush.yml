@@ -146,3 +146,4 @@ jobs:
             sleep 3
           done
           echo "LAB_TAGPUSH_SUMMARY method=rest ok=$ok timeout=$timeout other=$other"
+# lab drift lab-drift-s

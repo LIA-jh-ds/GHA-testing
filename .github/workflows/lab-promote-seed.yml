@@ -72,3 +72,4 @@ jobs:
           for tag in "rc-$VERSION" "rc-$VERSION-batchjob" "$VERSION"; do
             echo "LAB_SEED $tag $(docker buildx imagetools inspect "$REPO:$tag" --format '{{json .Manifest.Digest}}' 2>/dev/null || echo absent)"
           done
+# lab drift lab-drift-s

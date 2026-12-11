@@ -36,3 +36,4 @@ jobs:
           echo "artifact files: $(find in -type f | wc -l | tr -d ' ')"
           echo "artifact sha256: $(find in -type f -exec cat {} + | sha256sum | cut -c1-16)"
           [ -n "$RELEASE_SECRET" ] && echo "LAB_RELEASE_SECRET: present" || echo "LAB_RELEASE_SECRET: absent"
+# lab drift lab-drift-s

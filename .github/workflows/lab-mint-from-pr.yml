@@ -20,3 +20,4 @@ jobs:
         run: |
           echo "LAB_T10 entered automerge from a pull_request run (want: never)"
           [ -n "$APP_KEY" ] && echo "LAB_APP_KEY: present" || echo "LAB_APP_KEY: absent"
+# lab drift lab-drift-s
