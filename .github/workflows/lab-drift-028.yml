@@ -1,0 +1,7 @@
+name: Lab drift lab-drift-l 028
+on: workflow_dispatch
+jobs:
+  noop:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo noop

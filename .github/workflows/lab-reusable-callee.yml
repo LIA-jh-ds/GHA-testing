@@ -50,3 +50,4 @@ jobs:
         run: |
           echo "LAB_T14 $MODE no-env: LAB_REPO_SECRET $([ -n "$REPO_SECRET" ] && echo present || echo absent)"
           echo "LAB_T14 $MODE no-env: LAB_RELEASE_SECRET $([ -n "$RELEASE_SECRET" ] && echo present || echo absent)"
+# lab drift lab-drift-l

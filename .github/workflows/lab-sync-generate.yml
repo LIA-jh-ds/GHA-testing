@@ -41,3 +41,4 @@ jobs:
           url=$(gh pr create --repo "$REPO" --head staging --base main \
             --title "[Automated] Merge staging into main" --body "Opened by the lab App (T10c).")
           echo "LAB_T10c opened ${url##*/} as the App, job on ${REF}"
+# lab drift lab-drift-l

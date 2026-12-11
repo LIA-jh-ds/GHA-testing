@@ -50,3 +50,4 @@ jobs:
           elif [ "$h" = "$SHARED_ENV_SHA" ]; then echo "LAB_SHARED: matches env copy"
           elif [ "$h" = "$SHARED_REPO_SHA" ]; then echo "LAB_SHARED: matches repo copy"
           else echo "LAB_SHARED: unknown copy"; fi
+# lab drift lab-drift-l
