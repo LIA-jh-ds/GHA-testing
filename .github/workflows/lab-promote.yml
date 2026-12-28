@@ -63,8 +63,18 @@ jobs:
         with:
           ref: ${{ github.sha }}
 
+      # A re-run after the release tag was created must promote the same version, not the next one.
+      - name: Find a release tag already on the merge commit
+        id: existing
+        run: |
+          VERSION=$(git ls-remote --tags origin | awk -v sha="$GITHUB_SHA" '$1 == sha { sub("^refs/tags/", "", $2); sub("\\^\\{\\}$", "", $2); print $2 }' \
+            | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -uV | tail -n1 || true)
+          echo "VERSION=$VERSION" >> "$GITHUB_OUTPUT"
+          if [[ -n $VERSION ]]; then echo "= $GITHUB_SHA is already tagged $VERSION"; fi
+
       - name: Parse and increment version (release)
         id: version-minor
+        if: ${{ steps.existing.outputs.VERSION == '' }}
         uses: reecetech/version-increment@28d33de033e97a304f77238d6a5db26039ca15d6 # 2026.8.4
         with:
           scheme: semver
@@ -73,9 +83,10 @@ jobs:
       - name: Resolve release
         id: resolve
         env:
+          EXISTING_VERSION: ${{ steps.existing.outputs.VERSION }}
           INCREMENTED_VERSION: ${{ steps.version-minor.outputs.version }}
         run: |
-          VERSION="${INCREMENTED_VERSION%%?pre*}"
+          VERSION="${EXISTING_VERSION:-${INCREMENTED_VERSION%%?pre*}}"
           EXPECTED_TREE=$(git rev-parse 'HEAD^{tree}')
           {
             echo "VERSION=$VERSION"
@@ -125,6 +136,17 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
+
+      - name: Check the release tag is free
+        env:
+          VERSION: ${{ needs.resolve.outputs.VERSION }}
+        run: |
+          # An annotated tag lists its own object first; the ^{} line holds the commit it points at.
+          EXISTING_SHA=$(git ls-remote --tags origin "refs/tags/$VERSION" | awk '{ sha = $1 } /\^\{\}$/ { peeled = $1 } END { print peeled ? peeled : sha }')
+          if [[ -n $EXISTING_SHA && $EXISTING_SHA != "$GITHUB_SHA" ]]; then
+            echo "::error::Tag $VERSION already points at $EXISTING_SHA, not the production merge commit $GITHUB_SHA; no image was moved"
+            exit 1
+          fi
 
       - name: Promote Eketorp image
         id: promote-eketorp
