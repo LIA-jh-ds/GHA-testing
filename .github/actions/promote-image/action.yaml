@@ -29,6 +29,10 @@ inputs:
     description: Version the image must report (org.opencontainers.image.version label)
     required: false
     default: ""
+  DRY_RUN:
+    description: "true to check and simulate the retag without moving any tag (promote only)"
+    required: false
+    default: "false"
   REGISTRY:
     description: Registry to log in to; empty means Docker Hub
     required: false
@@ -67,9 +71,11 @@ runs:
         MOVABLE_TAGS: ${{ inputs.MOVABLE_TAGS }}
         EXPECTED_TREE: ${{ inputs.EXPECTED_TREE }}
         EXPECTED_VERSION: ${{ inputs.EXPECTED_VERSION }}
+        DRY_RUN: ${{ inputs.DRY_RUN }}
       run: |
         args=("$COMMAND" --repo "$DOCKER_REPO" --source-tag "$SOURCE_TAG" --expected-tree "$EXPECTED_TREE")
         [[ -n $EXPECTED_VERSION ]] && args+=(--expected-version "$EXPECTED_VERSION")
         while read -r tag; do [[ -n $tag ]] && args+=(--target-tag "$tag"); done <<< "$TARGET_TAGS"
         while read -r tag; do [[ -n $tag ]] && args+=(--movable-tag "$tag"); done <<< "$MOVABLE_TAGS"
+        [[ $DRY_RUN == "true" ]] && args+=(--dry-run)
         python3 "$GITHUB_ACTION_PATH/promote_image.py" "${args[@]}"

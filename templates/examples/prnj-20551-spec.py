@@ -1,9 +1,9 @@
 """Worked example: the PRNJ-20551 promote lab, expressed for lab-gen.py.
-Run from the PRNJ-20551 worktree root. Reproduces localfiles/prnj-20551-lab-gen.py byte for byte."""
+Run from the PRNJ-20551 worktree root. Reproduces localfiles/prnj-20551/prnj-20551-lab-gen.py byte for byte."""
 # stub() and fault() are injected by lab-gen.py.
 
 SRC = ".github/workflows/promote_prod.yaml"
-OUT = "/Users/jh/projects/ProReNataJournal/localfiles/prnj-20551-lab/.github/workflows/lab-promote.yml"
+OUT = "/Users/jh/projects/ProReNataJournal/localfiles/prnj-20551/prnj-20551-lab/.github/workflows/lab-promote.yml"
 
 # The real notify job posts to Slack: drop it and append a stub job instead.
 CUT_FROM = "\n  notify:\n"

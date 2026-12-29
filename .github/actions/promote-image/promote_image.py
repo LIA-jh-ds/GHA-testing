@@ -3,6 +3,7 @@
 Subcommands:
   verify   check that SOURCE_TAG was built from EXPECTED_TREE (and EXPECTED_VERSION)
   promote  verify, then point every TARGET_TAG at the source digest without rebuilding
+           (--dry-run: check and simulate only, no tag is moved)
 
 Run tests with: pytest .github/actions/promote-image/tests/
 """
@@ -72,8 +73,11 @@ class Registry:
             raise PromotionError(f"{ref} not found")
         return labels_from_image_config(image)
 
-    def tag(self, source: str, target: str) -> None:
-        result = self.run(["docker", "buildx", "imagetools", "create", "--tag", target, source])
+    def tag(self, source: str, target: str, *, dry_run: bool = False) -> None:
+        flags = ["--dry-run"] if dry_run else []
+        result = self.run(
+            ["docker", "buildx", "imagetools", "create", *flags, "--tag", target, source]
+        )
         if result.returncode != 0:
             raise PromotionError(f"tagging {target} failed: {result.stderr.strip()}")
 
@@ -106,6 +110,18 @@ def verify_source(
     return digest
 
 
+def check_rebuilt_from_same_tree(
+    registry: Registry, repo: str, tag: str, digest: str, expected_tree: str
+) -> None:
+    """In a dry run the old flow still rebuilds the release tag, so its digest differs by design."""
+    built_tree = registry.labels(f"{repo}@{digest}").get(TREE_LABEL)
+    if built_tree != expected_tree:
+        raise PromotionError(
+            f"rebuilt {repo}:{tag} was built from tree {built_tree!r}, expected {expected_tree!r}"
+        )
+    print(f"= rebuilt {repo}:{tag} ({digest}) comes from the same tree")
+
+
 def promote(
     registry: Registry,
     repo: str,
@@ -114,6 +130,8 @@ def promote(
     expected_tree: str,
     expected_version: str | None,
     movable_tags: Sequence[str] = (),
+    *,
+    dry_run: bool = False,
 ) -> str:
     digest = verify_source(registry, repo, source_tag, expected_tree, expected_version)
 
@@ -123,15 +141,21 @@ def promote(
         current = registry.digest(f"{repo}:{target_tag}")
         if current == digest:
             print(f"= {repo}:{target_tag} already points at {digest}")
-        elif current is not None and target_tag not in movable_tags:
-            raise PromotionError(
-                f"{repo}:{target_tag} already exists with digest {current}; refusing to overwrite"
-            )
-        else:
-            pending.append(target_tag)
+            continue
+        if current is not None and target_tag not in movable_tags:
+            if not dry_run:
+                raise PromotionError(
+                    f"{repo}:{target_tag} already exists with digest {current}; "
+                    "refusing to overwrite"
+                )
+            check_rebuilt_from_same_tree(registry, repo, target_tag, current, expected_tree)
+        pending.append(target_tag)
 
     for target_tag in pending:
-        registry.tag(f"{repo}@{digest}", f"{repo}:{target_tag}")
+        registry.tag(f"{repo}@{digest}", f"{repo}:{target_tag}", dry_run=dry_run)
+        if dry_run:
+            print(f"[dry run] {repo}:{target_tag} would point at {digest}")
+            continue
         promoted = registry.digest(f"{repo}:{target_tag}")
         if promoted != digest:
             raise PromotionError(f"{repo}:{target_tag} resolves to {promoted}, expected {digest}")
@@ -155,6 +179,7 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     parser.add_argument("--expected-version")
     parser.add_argument("--target-tag", action="append", default=[])
     parser.add_argument("--movable-tag", action="append", default=[])
+    parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
     if args.command == "promote" and not args.target_tag:
         parser.error("promote needs at least one --target-tag")
@@ -178,6 +203,7 @@ def main(argv: Sequence[str], registry: Registry | None = None) -> int:
                 args.expected_tree,
                 args.expected_version,
                 args.movable_tag,
+                dry_run=args.dry_run,
             )
     except PromotionError as error:
         print(f"::error::{error}")
