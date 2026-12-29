@@ -6,10 +6,14 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "rc = valid rc image; wrong-tree = rc labelled with another tree; conflict = valid rc + an existing X.Y.Z with another digest"
+        description: "rc = valid rc image; wrong-tree = rc labelled with another tree; conflict = valid rc + an existing X.Y.Z with another digest; rebuilt = valid rc + X.Y.Z rebuilt from the same tree (old flow); rebuilt-other-tree = the same from another tree; inspect = only print digests"
         type: choice
-        options: [rc, wrong-tree, conflict]
+        options: [rc, wrong-tree, conflict, rebuilt, rebuilt-other-tree, inspect]
         default: rc
+      version:
+        description: "inspect only: version to print (default: the next one)"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -45,6 +49,7 @@ jobs:
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Build and push labelled images
+        if: ${{ inputs.mode != 'inspect' }}
         env:
           INCREMENTED_VERSION: ${{ steps.version-minor.outputs.version }}
           MODE: ${{ inputs.mode }}
@@ -54,6 +59,7 @@ jobs:
           [[ $MODE == wrong-tree ]] && TREE=0000000000000000000000000000000000000000
           echo "LAB_SEED mode=$MODE version=$VERSION tree=$TREE"
 
+          # shellcheck disable=SC2016 # $V is expanded by docker build, not by the shell
           printf 'FROM busybox:1.37\nARG V\nRUN echo "$V" > /version.txt\n' > Dockerfile.lab
           docker buildx build --push -f Dockerfile.lab --build-arg "V=$VERSION" \
             --label "se.prorenata.source-tree=$TREE" \
@@ -69,6 +75,24 @@ jobs:
               --label "org.opencontainers.image.version=not-$VERSION" --tag "$REPO:$VERSION" .
           fi
 
-          for tag in "rc-$VERSION" "rc-$VERSION-batchjob" "$VERSION"; do
+          # What the old flow does next to a shadow run: its own X.Y.Z, same labels, another digest.
+          if [[ $MODE == rebuilt* ]]; then
+            [[ $MODE == rebuilt-other-tree ]] && TREE=0000000000000000000000000000000000000000
+            docker buildx build --push -f Dockerfile.lab --build-arg "V=rebuilt-$VERSION" \
+              --label "se.prorenata.source-tree=$TREE" \
+              --label "org.opencontainers.image.version=$VERSION" \
+              --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+              --tag "$REPO:$VERSION" .
+            printf 'FROM %s\nRUN touch /batchjob\n' "$REPO:$VERSION" > Dockerfile.batchjob
+            docker buildx build --push -f Dockerfile.batchjob --tag "$REPO:$VERSION-batchjob" .
+          fi
+
+      - name: Print digests
+        env:
+          INCREMENTED_VERSION: ${{ steps.version-minor.outputs.version }}
+          INSPECT_VERSION: ${{ inputs.version }}
+        run: |
+          VERSION="${INSPECT_VERSION:-${INCREMENTED_VERSION%%?pre*}}"
+          for tag in "rc-$VERSION" "rc-$VERSION-batchjob" "$VERSION" "$VERSION-batchjob" production production-batchjob cypress_production; do
             echo "LAB_SEED $tag $(docker buildx imagetools inspect "$REPO:$tag" --format '{{json .Manifest.Digest}}' 2>/dev/null || echo absent)"
           done

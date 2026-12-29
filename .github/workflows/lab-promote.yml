@@ -1,8 +1,9 @@
 name: Lab promote
 run-name: Promote [production @ ${{ github.sha }}]
-# LAB COPY of ProReNataJournal promote_prod.yaml (PRNJ-20551 Phase 2b): ghcr.io, no Slack, Klinta stubbed.
+# LAB COPY of ProReNataJournal promote_prod.yaml (PRNJ-20551 step 18): ghcr.io, Slack and Klinta stubbed.
 # After a release PR (staging -> production) merges, retags the rc image QA tested as X.Y.Z without rebuilding.
 # The promote job waits for a QA approval on the `production-promotion` environment.
+# Repo variable PROMOTION_MODE: live = promote; shadow = same checks and approval, but only simulate; anything else = off.
 # Triggered by the merge's push, not pull_request: closed, because the environment's branch policy
 # checks the run's ref, and pull_request runs carry refs/pull/N/merge.
 
@@ -25,6 +26,7 @@ defaults:
 
 jobs:
   release-pr:
+    if: ${{ vars.PROMOTION_MODE == 'live' || vars.PROMOTION_MODE == 'shadow' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -114,10 +116,12 @@ jobs:
           VERSION: ${{ steps.resolve.outputs.VERSION }}
           DIGEST: ${{ steps.verify.outputs.DIGEST }}
           DOCKER_REPO: ghcr.io/lia-jh-ds/gha-testing/eketorp
+          LIVE: ${{ vars.PROMOTION_MODE == 'live' }}
         run: |
           {
             echo "### 🔒 Waiting for QA approval"
             echo "Approving promotes \`$DOCKER_REPO:rc-$VERSION\` (\`$DIGEST\`) to \`$VERSION\`."
+            [[ $LIVE == "true" ]] || echo "**Shadow mode:** approving only simulates this, no tag is moved."
           } >> "$GITHUB_STEP_SUMMARY"
 
   promote:
@@ -129,7 +133,7 @@ jobs:
       contents: write
       packages: write
     env:
-      KLINTA_WEBHOOK_URL: ${{ secrets.KLINTA_WEBHOOK_URL }}
+      KLINTA_WEBHOOK_URL: lab-stub
 
     steps:
       - name: Checkout repository
@@ -159,6 +163,7 @@ jobs:
             ${{ needs.resolve.outputs.VERSION }}
             production
           MOVABLE_TAGS: production
+          DRY_RUN: ${{ vars.PROMOTION_MODE != 'live' }}
           EXPECTED_TREE: ${{ needs.resolve.outputs.EXPECTED_TREE }}
           EXPECTED_VERSION: ${{ needs.resolve.outputs.VERSION }}
           DOCKERHUB_USERNAME: ${{ github.actor }}
@@ -187,6 +192,7 @@ jobs:
             ${{ needs.resolve.outputs.VERSION }}-batchjob
             production-batchjob
           MOVABLE_TAGS: production-batchjob
+          DRY_RUN: ${{ vars.PROMOTION_MODE != 'live' }}
           EXPECTED_TREE: ${{ needs.resolve.outputs.EXPECTED_TREE }}
           EXPECTED_VERSION: ${{ needs.resolve.outputs.VERSION }}
           DOCKERHUB_USERNAME: ${{ github.actor }}
@@ -201,17 +207,14 @@ jobs:
           DOCKER_REPO: ghcr.io/lia-jh-ds/gha-testing/eketorp
           VERSION: ${{ needs.resolve.outputs.VERSION }}
           PROD_BRANCH: production
-        run: docker buildx imagetools create --tag "$DOCKER_REPO:cypress_$PROD_BRANCH" "$DOCKER_REPO:cypress_$VERSION"
+        run: docker buildx imagetools create ${{ vars.PROMOTION_MODE != 'live' && '--dry-run' || '' }} --tag "$DOCKER_REPO:cypress_$PROD_BRANCH" "$DOCKER_REPO:cypress_$VERSION"
 
       - name: Warn on E2E image promotion failure
         if: ${{ steps.promote-e2e.outcome == 'failure' }}
         run: echo "::warning::cypress_production was not updated (non-blocking)."
 
-      - name: Lab fault - fail before the git tag on attempt 1 (PR title contains LAB-FAIL-TAG)
-        if: ${{ github.run_attempt == 1 && contains(github.event.head_commit.message, 'LAB-FAIL-TAG') }}
-        run: echo "LAB_FAULT images moved, failing before the git tag" && exit 1
-
       - name: Git tag the release
+        if: ${{ vars.PROMOTION_MODE == 'live' }}
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.resolve.outputs.VERSION }}
@@ -231,17 +234,11 @@ jobs:
             exit 1
           fi
 
-      - name: Lab stub - Klinta hook
-        run: echo "LAB_KLINTA_STUB imageTagName=${{ needs.resolve.outputs.VERSION }}"
-
       - name: Invoke deployment hook
         id: klinta-hook
-        if: ${{ env.KLINTA_WEBHOOK_URL != '' }}
+        if: ${{ vars.PROMOTION_MODE == 'live' && env.KLINTA_WEBHOOK_URL != '' }}
         continue-on-error: true   # Klinta only updates ClickUp fields; must not block the release
-        uses: distributhor/workflow-webhook@2381f0e9c7b6bf061fb1405bd0804b8706116369 # v3
-        with:
-          webhook_url: ${{ env.KLINTA_WEBHOOK_URL }}
-          data: '{ "imageTagName": "${{ needs.resolve.outputs.VERSION }}" }'
+        run: echo "LAB_KLINTA_STUB imageTagName=${{ needs.resolve.outputs.VERSION }}"
 
       - name: Warn on Klinta hook failure
         if: ${{ steps.klinta-hook.outcome == 'failure' }}
@@ -252,25 +249,31 @@ jobs:
           VERSION: ${{ needs.resolve.outputs.VERSION }}
           EKETORP_DIGEST: ${{ steps.promote-eketorp.outputs.DIGEST }}
           BATCHJOB_DIGEST: ${{ steps.promote-batchjob.outputs.DIGEST }}
+          TITLE: ${{ vars.PROMOTION_MODE == 'live' && '🚀 Promoted' || 'Shadow run, no tag was moved. Would promote' }}
           DOCKER_REPO: ghcr.io/lia-jh-ds/gha-testing/eketorp
         run: |
           {
-            echo "### 🚀 Promoted $VERSION"
+            echo "### $TITLE $VERSION"
             echo "| Image | Digest |"
             echo "|---|---|"
             echo "| \`$DOCKER_REPO:$VERSION\` | \`$EKETORP_DIGEST\` |"
             echo "| \`$DOCKER_REPO:$VERSION-batchjob\` | \`$BATCHJOB_DIGEST\` |"
           } >> "$GITHUB_STEP_SUMMARY"
 
-
+  # Shadow runs report in the job summary only, so nobody deploys on a simulated promotion.
   notify:
     needs:
       - resolve
       - promote
-    if: ${{ always() && needs.resolve.result != 'skipped' }}
+    if: ${{ always() && vars.PROMOTION_MODE == 'live' && needs.resolve.result != 'skipped' && !github.event.act }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+
       - name: Lab stub - Slack message
         run: |
           echo "LAB_SLACK resolve=${{ needs.resolve.result }} promote=${{ needs.promote.result }}"
