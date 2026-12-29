@@ -1,12 +1,12 @@
 """Lab spec for <TICKET>: <one line on what the lab copy tests>.
-Copy to <project>/localfiles/<ticket>-lab-spec.py, fill in, then from the source repo root:
-    python3 -I /Users/jh/projects/GHA-testing/templates/lab-gen.py <project>/localfiles/<ticket>-lab-spec.py --check
-    python3 -I /Users/jh/projects/GHA-testing/templates/lab-gen.py <project>/localfiles/<ticket>-lab-spec.py
+Copy to <project>/localfiles/<ticket>/<ticket>-lab-spec.py, fill in, then from the source repo root:
+    python3 -I /Users/jh/projects/GHA-testing/templates/lab-gen.py <project>/localfiles/<ticket>/<ticket>-lab-spec.py --check
+    python3 -I /Users/jh/projects/GHA-testing/templates/lab-gen.py <project>/localfiles/<ticket>/<ticket>-lab-spec.py
 Worked example: examples/prnj-20551-spec.py."""
 # stub(name, echo_line) and fault(name, condition, echo_line) are injected by lab-gen.py.
 
 SRC = ".github/workflows/<real_workflow>.yaml"
-OUT = "/Users/jh/projects/<project>/localfiles/<ticket>-lab/.github/workflows/lab-<name>.yml"
+OUT = "/Users/jh/projects/<project>/localfiles/<ticket>/<ticket>-lab/.github/workflows/lab-<name>.yml"
 
 # Optional: drop a trailing job you rebuild in APPEND (keep the leading newline and indent).
 # CUT_FROM = "\n  notify:\n"

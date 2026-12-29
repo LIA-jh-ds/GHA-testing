@@ -29,7 +29,7 @@ Helpers: `source lab.sh`. Every command goes through `lab` / `lab_api`, which re
 | `templates/examples/prnj-20551-spec.py` | Worked example (promote lab) |
 
 1. Token: follow `templates/lab-token.md`.
-2. Copy `templates/lab-runbook.md` to `<project>/snippets/<ticket>-lab-1.md`, and `templates/lab-spec.example.py` to `<project>/localfiles/<ticket>-lab-spec.py` (both git-excluded in the source repo).
+2. Create `<project>/snippets/<ticket>/` and `<project>/localfiles/<ticket>/`, then copy `templates/lab-runbook.md` to `<project>/snippets/<ticket>/<ticket>-lab-1.md`, and `templates/lab-spec.example.py` to `<project>/localfiles/<ticket>/<ticket>-lab-spec.py` (both git-excluded in the source repo).
 3. Fill in the question and the tests T1..Tn first, then the spec.
 4. Run the runbook top to bottom. Step 2 starts from a clean slate (`lab_clean_slate`) and registers new workflows on `main`. Record every run id and verdict in its Results table.
 5. Cleanup is not optional: `lab_restore`, delete lab tags/packages/settings and the token.
