@@ -3,10 +3,10 @@ name: Lab trusted
 # must be refused), T6 which copy of LAB_SHARED a job reads with and without the env.
 
 on:
-  push:
-    branches: [main]
-  schedule:
-    - cron: "*/10 * * * *"
+  # push:
+  #   branches: [main]
+  # schedule:
+  #   - cron: "*/10 * * * *"
   workflow_dispatch:
 
 permissions:

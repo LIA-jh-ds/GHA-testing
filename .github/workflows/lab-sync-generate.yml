@@ -1,6 +1,6 @@
 name: Lab sync generate
-# T10c (step 8, goal 4 option B): after a push build on staging, open the staging -> main sync PR as
-# the App. Runs on main (workflow_run), so the main-only automerge env admits it. The question: does a
+# T10c/T10g (step 8, goal 4 option B): after a push build on staging, open the staging -> main sync PR
+# as the GENERATOR App (T10g: a second App, so the approver App never approves its own PR). Runs on main (workflow_run), so the main-only automerge env admits it. The question: does a
 # PR created with an App token trigger its pull_request workflows (Lab sync check, then Lab automerge)?
 
 on:
@@ -24,10 +24,10 @@ jobs:
       - id: app
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          client-id: ${{ vars.LAB_APP_CLIENT_ID }}
-          private-key: ${{ secrets.LAB_APP_KEY }}
+          client-id: ${{ vars.LAB_GEN_CLIENT_ID }}
+          private-key: ${{ secrets.LAB_GEN_KEY }}
           repositories: GHA-testing
-          permission-contents: write
+          permission-contents: read
           permission-pull-requests: write
 
       - name: Open the sync PR as the App

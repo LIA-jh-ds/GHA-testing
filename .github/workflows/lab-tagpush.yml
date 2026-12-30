@@ -1,0 +1,148 @@
+# LAB (troubleshooting hotfix 3.107.1/3.107.3): how often does GitHub refuse a GITHUB_TOKEN tag push with
+# "Unable to determine if workflow can be created or updated due to timeout", per method and target?
+# Runs on push of lab-tagpush.conf to branch lab-tagpush. Every tag is named tp-<run>-<method>-<i> and deleted again.
+name: Lab tag push
+
+on:
+  push:
+    branches: [lab-tagpush]
+    paths: [lab-tagpush.conf]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: lab-tagpush
+  cancel-in-progress: false
+
+jobs:
+  config:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      target_ref: ${{ steps.cfg.outputs.target_ref }}
+      target_sha: ${{ steps.cfg.outputs.target_sha }}
+      methods: ${{ steps.cfg.outputs.methods }}
+      attempts: ${{ steps.cfg.outputs.attempts }}
+      endbug_matrix: ${{ steps.cfg.outputs.endbug_matrix }}
+    steps:
+      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6 (same pin as ProReNataJournal production)
+
+      - name: Read lab-tagpush.conf
+        id: cfg
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # shellcheck source=/dev/null
+          . ./lab-tagpush.conf
+          [[ "$TARGET_REF" =~ ^(main|lab-drift-[a-z0-9-]+)$ ]] || { echo "::error::TARGET_REF must be main or lab-drift-*"; exit 1; }
+          [[ "$ATTEMPTS" =~ ^[0-9]+$ && "$ATTEMPTS" -ge 1 && "$ATTEMPTS" -le 30 ]] || { echo "::error::ATTEMPTS must be 1-30"; exit 1; }
+          [[ "$ENDBUG_ATTEMPTS" =~ ^[0-9]+$ && "$ENDBUG_ATTEMPTS" -le 15 ]] || { echo "::error::ENDBUG_ATTEMPTS must be 0-15"; exit 1; }
+          for m in $METHODS; do [[ "$m" =~ ^(endbug|git|rest)$ ]] || { echo "::error::unknown method $m"; exit 1; }; done
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TARGET_REF" --jq .sha)
+          matrix=$(jq -cn --argjson n "$ENDBUG_ATTEMPTS" '[range(1; $n + 1)]')
+          {
+            echo "target_ref=$TARGET_REF"; echo "target_sha=$sha"; echo "methods=$METHODS"
+            echo "attempts=$ATTEMPTS"; echo "endbug_matrix=$matrix"
+          } >> "$GITHUB_OUTPUT"
+          echo "LAB_TAGPUSH_CONFIG label=${LABEL:-none} target=$TARGET_REF sha=$sha methods=$METHODS attempts=$ATTEMPTS endbug_attempts=$ENDBUG_ATTEMPTS"
+
+  # Exactly what ProReNataJournal build-batchjob does: checkout v6 of the branch, then EndBug v1.6.2 (one git push).
+  endbug:
+    needs: config
+    if: ${{ contains(needs.config.outputs.methods, 'endbug') && needs.config.outputs.endbug_matrix != '[]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        i: ${{ fromJSON(needs.config.outputs.endbug_matrix) }}
+    env:
+      TAG: tp-${{ github.run_id }}-endbug-${{ matrix.i }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6
+        with:
+          ref: ${{ needs.config.outputs.target_ref }}
+
+      - name: Git tagged next version (EndBug v1.6.2, as in production)
+        id: tag
+        continue-on-error: true
+        uses: EndBug/latest-tag@7589411ebda7bc8f98deb2dbc37e3dc45828f7d0 # v1.6.2
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Record and delete
+        if: ${{ always() }}
+        env:
+          OUTCOME: ${{ steps.tag.outcome }}
+          INDEX: ${{ matrix.i }}
+        run: |
+          echo "LAB_TAGPUSH method=endbug i=$INDEX result=$OUTCOME (reason: see the EndBug step log)"
+          if [[ "$OUTCOME" == "success" ]]; then
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG" || echo "LAB_TAGPUSH_DELETE_FAILED $TAG"
+          fi
+
+  # git push in a loop: same call as EndBug, timed, with the refusal reason classified.
+  git:
+    needs: config
+    if: ${{ contains(needs.config.outputs.methods, 'git') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ATTEMPTS: ${{ needs.config.outputs.attempts }}
+    steps:
+      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6
+        with:
+          ref: ${{ needs.config.outputs.target_ref }}
+
+      - name: Push tags with git
+        run: |
+          ok=0; timeout=0; other=0
+          for i in $(seq 1 "$ATTEMPTS"); do
+            tag="tp-$GITHUB_RUN_ID-git-$i"
+            git tag -f "$tag" >/dev/null
+            start=$(date +%s%3N)
+            if output=$(git push --force origin "$tag" 2>&1); then result=ok; ok=$((ok + 1))
+            elif [[ "$output" == *"due to timeout"* ]]; then result=timeout; timeout=$((timeout + 1))
+            else result=other; other=$((other + 1)); fi
+            echo "LAB_TAGPUSH method=git i=$i result=$result ms=$(( $(date +%s%3N) - start ))"
+            [[ "$result" == "other" ]] && grep -E 'rejected|error|fatal' <<<"$output" | head -3 | sed 's/^/  /'
+            if [[ "$result" == "ok" ]]; then
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$tag" || echo "LAB_TAGPUSH_DELETE_FAILED $tag"
+            fi
+            git tag -d "$tag" >/dev/null
+            sleep 3
+          done
+          echo "LAB_TAGPUSH_SUMMARY method=git ok=$ok timeout=$timeout other=$other"
+
+  # REST create-ref in a loop: the proposed fix, without retry, so its own failure rate is visible.
+  rest:
+    needs: config
+    if: ${{ contains(needs.config.outputs.methods, 'rest') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ATTEMPTS: ${{ needs.config.outputs.attempts }}
+      SHA: ${{ needs.config.outputs.target_sha }}
+    steps:
+      - name: Create tags with POST git/refs
+        run: |
+          ok=0; timeout=0; other=0
+          for i in $(seq 1 "$ATTEMPTS"); do
+            tag="tp-$GITHUB_RUN_ID-rest-$i"
+            start=$(date +%s%3N)
+            if output=$(gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$SHA" --jq .ref 2>&1); then result=ok; ok=$((ok + 1))
+            elif [[ "$output" == *"timeout"* || "$output" == *"workflow"* ]]; then result=timeout; timeout=$((timeout + 1))
+            else result=other; other=$((other + 1)); fi
+            echo "LAB_TAGPUSH method=rest i=$i result=$result ms=$(( $(date +%s%3N) - start ))"
+            [[ "$result" != "ok" ]] && head -c 300 <<<"$output" | sed 's/^/  /'
+            if [[ "$result" == "ok" ]]; then
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$tag" || echo "LAB_TAGPUSH_DELETE_FAILED $tag"
+            fi
+            sleep 3
+          done
+          echo "LAB_TAGPUSH_SUMMARY method=rest ok=$ok timeout=$timeout other=$other"

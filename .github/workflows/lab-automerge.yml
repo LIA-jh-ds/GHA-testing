@@ -40,6 +40,7 @@ jobs:
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           APP_SLUG: ${{ steps.app.outputs.app-slug }}
           MODE: ${{ vars.LAB_MERGE_MODE || 'direct' }}
+          SYNC_AUTHOR: ${{ vars.LAB_SYNC_AUTHOR }}
         run: |
           case "$HEAD_BRANCH" in
             staging) BASE=main ;;
@@ -58,6 +59,12 @@ jobs:
               gh pr comment "$pr" --repo "$REPO" --body "App shadow: would merge #$pr at $HEAD_SHA (merge state as seen by the App: $state)" >/dev/null
               echo "LAB_T10 shadow: commented on PR #$pr, merge state ${state}, nothing merged" ;;
             approve-queue)
+              # T10g: only approve PRs authored by the expected generator (vars.LAB_SYNC_AUTHOR, e.g. app/gha-lab-generator)
+              author=$(gh pr view "$pr" --repo "$REPO" --json author --jq .author.login)
+              echo "LAB_T10 PR #$pr author ${author}"
+              if [ -n "$SYNC_AUTHOR" ] && [ "$author" != "$SYNC_AUTHOR" ]; then
+                echo "LAB_T10 refused: PR #$pr author ${author} is not ${SYNC_AUTHOR}"; exit 1
+              fi
               # T10f: does an App's approval satisfy "1 approving review by reviewers with write access"?
               # GitHub refuses an approval on the App's own PR, so the PR must be authored by someone else.
               if res=$(gh api -X POST "repos/$REPO/pulls/$pr/reviews" -f event=APPROVE -f commit_id="$HEAD_SHA" \

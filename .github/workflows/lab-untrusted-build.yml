@@ -3,8 +3,9 @@ name: Lab untrusted build
 # Its output is handed to "Lab trusted consume" as data only.
 
 on:
-  pull_request:
-    branches: [main]
+  # pull_request:
+  # #   branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read

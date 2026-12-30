@@ -3,8 +3,8 @@ name: Lab reusable caller
 # A job that calls a reusable workflow cannot set `environment:` itself; only the callee's jobs can.
 
 on:
-  push:
-    branches: [main]
+  # push:
+  #   branches: [main]
   workflow_dispatch:
 
 permissions:
