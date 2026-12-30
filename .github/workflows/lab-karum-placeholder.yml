@@ -1,0 +1,18 @@
+name: Lab karum placeholder
+# PRNJ-20836: stands in for Karum's required check on PRs into main. Workflow enabled = Karum reports
+# success; workflow disabled = Karum never reports, as on a PR it has no linked item for.
+
+on:
+  pull_request:
+    branches: [main]
+  merge_group:
+
+permissions:
+  contents: read
+
+jobs:
+  karum:
+    name: "Karum: ready for merge"
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "LAB_KARUM placeholder reports success"
