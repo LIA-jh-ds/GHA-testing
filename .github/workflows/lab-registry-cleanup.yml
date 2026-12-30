@@ -1,0 +1,71 @@
+name: Lab registry cleanup
+run-name: Lab cleanup dry_run=${{ inputs.dry_run }} filter=${{ inputs.filter }}
+# Weekly cron that deletes old Docker Hub images of eketorp. Age limits per tag type are defaults in delete-tagged-images.sh.
+
+on:
+    workflow_dispatch:
+        inputs:
+            dry_run:
+                description: "Only list what would be deleted"
+                type: boolean
+                default: true
+            filter:
+                description: "Only tags containing this text (empty: all)"
+                type: string
+                default: ""
+            max_minutes:
+                description: "Stop deleting after this many minutes"
+                type: string
+                default: "300"
+
+permissions:
+  contents: read
+
+concurrency:
+    group: docker-registry-cleanup
+    cancel-in-progress: false
+
+jobs:
+    cleanup:
+        name: Delete stale Docker tags
+        runs-on: ubuntu-latest
+        environment: registry-cleanup
+        # The script stops by itself after 300 minutes; GitHub kills jobs at 360.
+        timeout-minutes: 15
+        services:
+            registry:
+                image: registry:3
+                env:
+                    REGISTRY_STORAGE_DELETE_ENABLED: "true"
+                ports: ["127.0.0.1:5000:5000"]
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                persist-credentials: false
+
+            - name: Install jq
+              run: |
+                  sudo apt-get update
+                  sudo apt-get install -y jq
+
+            # Docker Hub account with tag-delete rights.
+            - name: Lab - seed a throwaway registry
+              run: python3 .github/lab/registry-cleanup/lab_hub.py seed
+
+            - name: Run scheduled Docker registry cleanup
+              env:
+                  DH_USERNAME: lab
+                  DH_PASSWORD: ${{ secrets.LAB_CLEANUP_TOKEN }}
+                  # Any other trigger than these two is a dry run.
+                  MODE: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run)) && '--delete' || '--dry-run' }}
+                  FILTER: ${{ inputs.filter }}
+                  MAX_MINUTES: ${{ inputs.max_minutes || '300' }}
+              run: ./delete-tagged-images.sh --repo lab/scratch "$MODE" --filter "$FILTER" --max-minutes "$MAX_MINUTES"
+
+            - name: Lab - check what is left
+              if: always()
+              env:
+                  DRY_RUN: ${{ inputs.dry_run }}
+                  FILTER: ${{ inputs.filter }}
+              run: python3 .github/lab/registry-cleanup/lab_hub.py check
